@@ -1,4 +1,4 @@
-# Get Aligned Manager (WordPress plugin) v1.0.0
+# Get Aligned Manager (WordPress plugin) v1.0.1
 
 Gives automated tools (such as a scheduled Claude task) a **limited, key-based API** for publishing blog posts on a client site. It doesn't rely on browser sessions or anyone's computer, and keys don't expire until you revoke them.
 

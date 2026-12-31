@@ -3,7 +3,7 @@
  * Plugin Name:       Get Aligned Manager
  * Update URI:        https://github.com/get-aligned-manager
  * Description:       Lets your agency's automated tools publish blog posts and upload images through a limited, key-based API. They cannot touch pages, menus, plugins, settings or users. Every action is logged, and one switch turns it off.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Get Aligned
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'GAM_VERSION', '1.0.0' );
+define( 'GAM_VERSION', '1.0.1' );
 define( 'GAM_FILE', __FILE__ );
 define( 'GAM_DIR', plugin_dir_path( __FILE__ ) );
 define( 'GAM_NS', 'get-aligned-manager/v1' );
