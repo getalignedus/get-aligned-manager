@@ -15,6 +15,9 @@ class GAM_State {
 		'_yoast_wpseo_title', '_yoast_wpseo_metadesc', '_yoast_wpseo_focuskw', '_yoast_wpseo_opengraph-image', '_yoast_wpseo_opengraph-image-id',
 		'rank_math_title', 'rank_math_description', 'rank_math_focus_keyword', 'rank_math_facebook_image', 'rank_math_facebook_image_id',
 		'_elementor_data', '_elementor_page_settings', '_elementor_edit_mode', '_elementor_template_type', '_elementor_version',
+		'_et_pb_use_builder', '_et_pb_use_divi_5', '_et_pb_page_layout',
+		'_et_default', '_et_enabled', '_et_use_on', '_et_exclude_from',
+		'_et_header_layout_id', '_et_header_layout_enabled', '_et_body_layout_id', '_et_body_layout_enabled', '_et_footer_layout_id', '_et_footer_layout_enabled',
 	);
 
 	const POST_FIELDS = array( 'post_title', 'post_content', 'post_excerpt', 'post_name', 'post_status', 'post_parent', 'menu_order', 'post_date', 'post_date_gmt' );
@@ -54,6 +57,10 @@ class GAM_State {
 				return array( 'active' => is_plugin_active( $target ) );
 			case 'theme':
 				return array( 'stylesheet' => get_stylesheet() );
+			case 'divi_template':
+				return GAM_Divi::capture_template( (int) $target );
+			case 'divi_design':
+				return GAM_Divi::active() ? GAM_Divi::capture_design( $target ) : null;
 		}
 		return new WP_Error( 'gam_bad_state', 'Unknown kind of change.', array( 'status' => 500 ) );
 	}
@@ -73,6 +80,9 @@ class GAM_State {
 	public static function texts( $kind, $state ) {
 		if ( 'theme_file' === $kind && isset( $state['content'] ) ) {
 			return array( base64_decode( $state['content'] ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+		}
+		if ( 'post' === $kind && GAM_Divi::is_layout( (string) ( $state['fields']['post_content'] ?? '' ) ) ) {
+			$state['fields']['post_content'] = GAM_Divi::strings( $state['fields']['post_content'] );
 		}
 		if ( 'post' === $kind && isset( $state['meta']['_elementor_data'] ) ) {
 			foreach ( $state['meta']['_elementor_data'] as $i => $json ) {
@@ -120,6 +130,10 @@ class GAM_State {
 				return GAM_Extensions::set_active( $target, ! empty( $state['active'] ), $change_id );
 			case 'theme':
 				return GAM_Extensions::switch_to( $state['stylesheet'], $change_id );
+			case 'divi_template':
+				return GAM_Divi::restore_template( (int) $target, $state );
+			case 'divi_design':
+				return GAM_Divi::restore_design( $target, $state );
 		}
 		return new WP_Error( 'gam_bad_state', 'Unknown kind of change.', array( 'status' => 500 ) );
 	}
@@ -202,6 +216,9 @@ class GAM_State {
 			return $r;
 		}
 		GAM_Builders::clear_cache( $id );
+		if ( GAM_Divi::is_layout( $fields['post_content'] ) ) {
+			GAM_Divi::clear_cache( $id );
+		}
 		return true;
 	}
 }

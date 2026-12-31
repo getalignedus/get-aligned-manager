@@ -47,7 +47,8 @@ class GAM_Builders {
 				'id'       => $id,
 				'name'     => self::NAMES[ $id ],
 				'version'  => (string) $version,
-				'editable' => 'elementor' === $id, // Content of the others can only be edited in the builder itself.
+				'editable' => 'elementor' === $id || ( 'divi' === $id && GAM_Divi::active() ), // Content of the others can only be edited in the builder itself.
+				'tested'   => 'elementor' === $id ? 'with the real builder' : ( 'divi' === $id && GAM_Divi::active() ? 'with sample data only' : 'read-only' ),
 			);
 		}
 		return $out;
@@ -240,7 +241,9 @@ class GAM_Builders {
 	}
 
 	/** What clean_strings() needs to know about the text that is already there. */
-	private static function context( $known ) {
+	public static function context( $known ) {
+		$known   = json_decode( (string) wp_json_encode( $known ), true ); // Objects count too.
+		$known   = is_array( $known ) ? $known : array();
 		$strings = array();
 		array_walk_recursive( $known, function ( $v ) use ( &$strings ) {
 			if ( is_string( $v ) ) {
@@ -308,11 +311,19 @@ class GAM_Builders {
 	/**
 	 * Run every new piece of text through the HTML rules. Text already on the page is left alone.
 	 */
-	private static function clean_strings( $value, &$context, $path ) {
+	public static function clean_strings( $value, &$context, $path ) {
+		if ( $value instanceof stdClass ) {
+			$clean = self::clean_strings( get_object_vars( $value ), $context, $path );
+			return is_wp_error( $clean ) ? $clean : (object) $clean;
+		}
 		if ( is_array( $value ) ) {
 			foreach ( $value as $k => $v ) {
 				if ( is_string( $k ) && false !== strpos( $k, '<' ) ) {
 					return new WP_Error( 'gam_unsafe_html', $path . ': a key contains markup.', array( 'status' => 422 ) );
+				}
+				// Divi keeps a module's extra HTML attributes as name and value.
+				if ( 'name' === $k && is_string( $v ) && array_key_exists( 'value', $value ) && preg_match( '/^\s*(?:on[a-z]+|srcdoc)\s*$/i', $v ) && ! isset( $context['known'][ $v ] ) && ! GAM_Settings::get( 'allow_scripts' ) ) {
+					return new WP_Error( 'gam_unsafe_html', $path . ': the attribute "' . $v . '" is not allowed.', array( 'status' => 422 ) );
 				}
 				$v = self::clean_strings( $v, $context, $path . '.' . $k );
 				if ( is_wp_error( $v ) ) {

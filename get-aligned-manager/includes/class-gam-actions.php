@@ -34,6 +34,16 @@ class GAM_Actions {
 			'elementor.read'    => array( 'GET', '/content' . $id . '/elementor', array( 'GAM_Builders', 'read_elementor' ), 'Elementor data of a page', 'content' ),
 			'elementor.update'  => array( 'PATCH', '/content' . $id . '/elementor', array( 'GAM_Builders', 'write_elementor' ), 'Replace the Elementor data or page settings (data, page_settings, convert)', 'content' ),
 
+			'divi.read'         => array( 'GET', '/content' . $id . '/divi', array( 'GAM_Divi', 'read' ), 'Divi 5 layout of a page, Theme Builder layout or library item: outline and block markup (path for one block, outline_only)', 'content' ),
+			'divi.update'       => array( 'PATCH', '/content' . $id . '/divi', array( 'GAM_Divi', 'write' ), 'Change a Divi 5 layout: edits (set, insert, replace, remove, move, copy), or content for the whole layout (convert)', 'content' ),
+			'divi.modules'      => array( 'GET', '/divi/modules', array( 'GAM_Divi', 'modules' ), 'Divi modules on this site' ),
+			'divi.design'       => array( 'GET', '/divi/design', array( 'GAM_Divi', 'read_design' ), 'Divi global colors, variables, theme colors and fonts, presets (full)', $design ),
+			'divi.design.update' => array( 'PATCH', '/divi/design', array( 'GAM_Divi', 'update_design' ), 'Add or change global colors, variables, theme_colors, theme_fonts or presets', $design ),
+			'divi.templates'    => array( 'GET', '/divi/templates', array( 'GAM_Divi', 'templates' ), 'Divi Theme Builder templates and their header, body and footer', $design ),
+			'divi.template.create' => array( 'POST', '/divi/templates', array( 'GAM_Divi', 'create_template' ), 'Create a Theme Builder template (title, default, use_on, exclude_from, header, body, footer)', $design ),
+			'divi.template.update' => array( 'PATCH', '/divi/templates' . $id, array( 'GAM_Divi', 'update_template' ), 'Change where a template applies, or its header, body or footer', $design ),
+			'divi.template.trash' => array( 'POST', '/divi/templates' . $id . '/trash', array( 'GAM_Divi', 'trash_template' ), 'Take a template out of the Theme Builder', $design ),
+
 			'library.list'      => array( 'GET', '/library', array( 'GAM_Content', 'media_index' ), 'All media (search, missing_alt, per_page, page)' ),
 			'library.read'      => array( 'GET', '/library' . $id, array( 'GAM_Content', 'media_read' ), 'One media item' ),
 			'media.details'     => array( 'PATCH', '/library' . $id, array( 'GAM_Content', 'media_update' ), 'Change alt, title or caption of any media item', 'content' ),

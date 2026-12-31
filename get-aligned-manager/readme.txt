@@ -25,6 +25,7 @@ See README.md for setup and the API reference.
 = 1.1.0 =
 * New: key levels. Existing keys stay blog keys, with exactly the same access as before.
 * New: full access keys for managing the whole site. They have to be created by an administrator, and switched on per site under "Allow full site access" (off by default).
+* New: full access keys can edit Elementor pages, and Divi 5 pages, Theme Builder templates and global colors, variables, fonts and presets. Divi support has been tested with sample data only.
 * New: undo for changes by full access keys, on the settings page and through the API.
 * New: after plugin, theme and file changes the site is checked, and the change is rolled back if the site stopped loading.
 * New: separate switches for scripts and embeds, and for PHP edits in a child theme. Both are off by default.

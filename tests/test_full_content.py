@@ -65,6 +65,7 @@ s, back = undo(r)
 admin.save(enabled=1, allow_full=1)
 s, r = undo(back)
 check("Undo cannot bring back a script after scripts were switched off", s == 403 and code(r) == "gam_scripts_off" and "alert(1)" not in wp(f'echo get_post({pid})->post_content;'), r)
+time.sleep(1.1)  # The rule compares whole seconds: a change in the same second as the switch counts as before it.
 s, r = call("PATCH", f"/content/{pid}", {"content": "<p>Map lost</p>"})
 s, u = undo(r)
 check("... but a map removed by mistake can be put back", s == 200 and wp(f'echo get_post({pid})->post_content;') == original, u)
@@ -153,7 +154,7 @@ check("Elementor writes refused while Elementor is not active", s == 409 and cod
 fake = os.path.join(CONTENT, "mu-plugins", "fake-elementor.php")
 open(fake, "w").write("<?php define('ELEMENTOR_VERSION', '9.9.9');")
 s, r = call("GET", "/status")
-check("/status reports Elementor as editable", r["page_builders"] == [{"id": "elementor", "name": "Elementor", "version": "9.9.9", "editable": True}], r)
+check("/status reports Elementor as editable", r["page_builders"] == [{"id": "elementor", "name": "Elementor", "version": "9.9.9", "editable": True, "tested": "with the real builder"}], r)
 data = [{"id": "a1b2c3d", "elType": "container", "isInner": False, "settings": {"flex": "row"}, "elements": [
     {"id": "e1", "elType": "widget", "widgetType": "heading", "settings": {"title": 'Say "hi" \\ & ünï <b>bold</b>', "link": {"url": "https://x.example/?a=1&b=2"}}, "elements": []},
     {"id": "e2", "elType": "widget", "widgetType": "addon-we-do-not-know", "settings": {"html": "<p>ok</p>", "n": 1.5, "on": True, "none": None}, "elements": [], "x_extra": {"keep": [1, 2]}}]}]

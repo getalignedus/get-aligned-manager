@@ -186,6 +186,9 @@ class GAM_Content {
 			}
 		}
 
+		if ( isset( $p['content'] ) && ( ! $post || ! GAM_Divi::is_layout( $post->post_content ) ) && GAM_Divi::is_layout( (string) $p['content'] ) ) {
+			return $fail( 'gam_builder_content', 'This is a Divi layout. ' . ( $id ? 'Send it to /content/' . $id . '/divi with convert: true.' : 'Create the page without content first, then send the layout to /content/{id}/divi.' ), 409 );
+		}
 		foreach ( array(
 			'title'   => 'post_title',
 			'content' => 'post_content',
@@ -210,7 +213,7 @@ class GAM_Content {
 					'gam_builder_content',
 					'elementor' === $builder
 						? 'This page is made with Elementor, which does not show the normal content. Use /content/' . $id . '/elementor instead.'
-						: 'This page is made with ' . GAM_Builders::NAMES[ $builder ] . '. Its content can only be edited in ' . GAM_Builders::NAMES[ $builder ] . ' itself; changing it here could break the page. Title, SEO and other fields can be changed.',
+						: ( GAM_Divi::is_layout( $post->post_content ) ? 'This page is made with Divi. Use /content/' . $id . '/divi instead.' : 'This page is made with ' . GAM_Builders::NAMES[ $builder ] . '. Its content can only be edited in ' . GAM_Builders::NAMES[ $builder ] . ' itself; changing it here could break the page. Title, SEO and other fields can be changed.' ),
 					409
 				);
 			}

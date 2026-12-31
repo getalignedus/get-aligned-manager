@@ -16,7 +16,8 @@ Keys made before version 1.1.0 are blog keys and stay blog keys. An update never
 | Create blog posts, upload images, purge the cache | Yes | Yes |
 | Change posts and images | Only ones the API created | Any |
 | Pages and other content types: create, edit, schedule, trash, restore | No | Yes |
-| Elementor pages | No | Yes. Pages made with other builders (Divi, WPBakery and so on) are recognised and protected |
+| Elementor and Divi 5 pages | No | Yes. See [Page builders](#page-builders). Pages made with other builders are recognised and protected |
+| Divi Theme Builder, global colors, variables, fonts and presets | No | Yes (Divi 5) |
 | Menus, categories and tags | Assign categories and tags to its own posts | Create and edit |
 | CSS, global styles, block templates | No | Yes |
 | Files of a **child** theme | No | CSS and templates; PHP and JavaScript each need an extra switch |
@@ -65,9 +66,9 @@ Everything a full access key changes is listed under **Changes by full access ke
 
 | Can be undone | Can't be undone |
 |---|---|
-| Pages, posts, Elementor content, image details | Installing or updating a plugin or theme (the old version number is recorded) |
+| Pages, posts, Elementor and Divi content, image details | Installing or updating a plugin or theme (the old version number is recorded) |
 | Menus, categories and tags | WordPress updates (the old version number is recorded) |
-| CSS, global styles, templates | Image uploads (delete them in the media library) |
+| CSS, global styles, templates, Divi templates and global design | Image uploads (delete them in the media library) |
 | Child theme files | |
 | Site settings | |
 | Switching a plugin or theme on or off | |
@@ -177,6 +178,12 @@ All of these answer **403** to a blog key, and to every key while **Allow full s
 | `POST /content/{id}/trash`, `POST /content/{id}/restore` | Move to the trash, and back (`as_draft`) |
 | `GET /content/{id}/elementor` | Elementor data and page settings |
 | `PATCH /content/{id}/elementor` | Replace `data`, `page_settings`, or both. `convert: true` turns a normal page into an Elementor page |
+| `GET /content/{id}/divi` | Divi 5 layout: an outline with the path of every block, and the block markup. `path=0.1.0` for one block, `outline_only=1` |
+| `PATCH /content/{id}/divi` | Change a Divi 5 layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page |
+| `GET /divi/modules` | The Divi modules on this site |
+| `GET /divi/design`, `PATCH /divi/design` | Divi `colors`, `variables`, `theme_colors`, `theme_fonts`, `presets`. `full=1` shows presets with all their settings |
+| `GET /divi/templates`, `POST /divi/templates`, `PATCH /divi/templates/{id}` | Theme Builder templates: `title`, `default`, `enabled`, `use_on`, `exclude_from`, `header`, `body`, `footer` |
+| `POST /divi/templates/{id}/trash` | Take a template out of the Theme Builder. Its layouts are kept |
 | `GET /library?search=…&missing_alt=1`, `GET /library/{id}` | All media |
 | `PATCH /library/{id}` | Change `alt`, `title` or `caption` of any item |
 | `GET /terms?taxonomy=category`, `POST /terms`, `PATCH /terms/{id}` | Categories, tags and other terms: `name`, `slug`, `description`, `parent` |
@@ -205,6 +212,38 @@ Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, 
 - **Multisite networks:** plugins, themes, theme files and updates aren't available.
 - `DISALLOW_FILE_MODS` and `DISALLOW_FILE_EDIT` in `wp-config.php` are respected.
 
+### Page builders
+
+`/status` lists the builders on the site under `page_builders`, with `editable` and how each one was `tested`.
+
+| Builder | What a full access key can do | Tested |
+|---|---|---|
+| Elementor | Read and write | With the real builder |
+| Divi 5 | Read and write | **With sample data only.** Divi is paid software, so the tests use a stand-in built from Elegant Themes' documentation. Try it on a staging site first |
+| Divi 4 and all others | Recognised and protected; the title, SEO and other fields can be changed | Read-only |
+
+A normal content edit never overwrites a builder page.
+
+**Divi 5.** Each edit names a block by its path in the outline. Edits run in order, and each path refers to the layout as the edits before it left it. If one fails, nothing is saved.
+
+```json
+{"edits": [
+  {"op": "set", "path": "0.0.0.1", "attrs": {"title": {"innerContent": {"desktop": {"value": "New heading"}}}}},
+  {"op": "insert", "parent": "0.0.0", "index": 0, "content": "<!-- wp:divi/text {…} /-->"},
+  {"op": "copy", "path": "0"},
+  {"op": "move", "path": "1", "index": 0},
+  {"op": "remove", "path": "2"}
+]}
+```
+
+- `set` changes only the settings you send; `null` removes one. `replace` takes `path` and `content`. Blocks you don't touch stay the same, byte for byte.
+- Read the module first and copy how its settings are written. Divi ignores settings it doesn't know.
+- Theme Builder headers, bodies and footers, and Divi Library items, are edited with the same route, using their `layout_id`.
+- A header or footer can be shared by several templates. To give one template its own, send `content` with `separate: true`.
+- `use_on` takes Divi's conditions, such as `singular:post_type:page:all`, `singular:post_type:page:id:12`, `homepage` or `404`. Read an existing template to see how others are written.
+- In `/divi/design`, `null` hides a color or variable from the editor; pages that use it keep working. Each part of the design is a separate change to undo (`change_ids`).
+- An edit is refused while someone has the page open in the editor, because their next save would undo it.
+
 ### Errors
 
 Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. Common ones:
@@ -219,6 +258,8 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 | 403 | `gam_file_mods_off` / `gam_file_edit_off` | `wp-config.php` doesn't allow file changes |
 | 409 | `gam_duplicate_slug` / `gam_duplicate_title` | The post already exists |
 | 409 | `gam_builder_content` | The page belongs to a page builder; its content can't be changed this way |
+| 409 | `gam_being_edited` | Someone has this page open in the editor |
+| 422 | `gam_bad_layout` | Divi doesn't allow this structure, such as a module directly in a section |
 | 409 | `gam_changed_since` / `gam_modified` | Someone changed this in the meantime |
 | 409 | `gam_cannot_verify` | The site can't load its own pages, so a risky change was refused |
 | 422 | `gam_unsafe_html` | Scripts or other unsafe markup; nothing was saved |
@@ -243,8 +284,9 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (PHP 8.3 and 7.4, MariaDB):
 
 - the 52 original checks for blog keys;
-- 347 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
+- 58 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
+- 356 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
 - the update from 1.0.1 through WordPress's own background updater: plugin stays active, settings are kept, old keys stay blog keys;
 - a real minor WordPress update (7.1.4 to 7.1.5), and editing pages in real Elementor (3.35).
 
-Not tested: SiteGround or other live hosting, installs from the real WordPress.org (a stand-in was used), Elementor Pro, Yoast SEO and Rank Math with full access keys, and page builders other than Elementor.
+Not tested: SiteGround or other live hosting, installs from the real WordPress.org (a stand-in was used), Elementor Pro, Yoast SEO and Rank Math with full access keys, real Divi, and the other page builders.

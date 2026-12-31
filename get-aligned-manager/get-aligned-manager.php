@@ -39,6 +39,7 @@ require_once GAM_DIR . 'includes/class-gam-changes.php';
 require_once GAM_DIR . 'includes/class-gam-state.php';
 require_once GAM_DIR . 'includes/class-gam-content.php';
 require_once GAM_DIR . 'includes/class-gam-builders.php';
+require_once GAM_DIR . 'includes/class-gam-divi.php';
 require_once GAM_DIR . 'includes/class-gam-structure.php';
 require_once GAM_DIR . 'includes/class-gam-design.php';
 require_once GAM_DIR . 'includes/class-gam-extensions.php';
