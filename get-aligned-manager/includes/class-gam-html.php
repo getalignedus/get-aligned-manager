@@ -138,6 +138,61 @@ class GAM_HTML {
 		return true;
 	}
 
+	const SVG_TAGS = 'svg|g|defs|symbol|use|path|rect|circle|ellipse|line|polyline|polygon|text|tspan|title|desc|linearGradient|radialGradient|stop|clipPath|mask|pattern';
+
+	/**
+	 * Is this a complete data:image/svg+xml address that holds a drawing and nothing else?
+	 *
+	 * Divi writes such an address wherever a picture is still missing. The whole drawing has to consist of
+	 * known elements and attributes in their plainest spelling; there is no list of things to look out for.
+	 * So no scripts, events, styles, animation, foreign HTML, entities, or links to anything outside it.
+	 */
+	public static function safe_svg_address( $value ) {
+		if ( strlen( $value ) > 200000 || ! preg_match( '#^data:image/svg\+xml(?:;charset=utf-?8)?(;base64)?,([A-Za-z0-9+/=%._~:?!*;@-]+)$#iD', $value, $m ) ) {
+			return false;
+		}
+		$svg = '' !== $m[1] ? base64_decode( $m[2], true ) : rawurldecode( $m[2] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+		if ( ! is_string( $svg ) || ! preg_match( '//u', $svg ) || preg_match( '/[\x00-\x08\x0b\x0c\x0e-\x1f]/', $svg ) ) {
+			return false;
+		}
+		$svg = preg_replace( '/^\s*<\?xml version="1\.0"(?: encoding="utf-8")?(?: standalone="(?:yes|no)")?\s*\?>/i', '', $svg );
+		$svg = trim( $svg );
+		if ( ! preg_match( '#^<svg[\s>]#', $svg ) || ! preg_match( '#(?:</svg>|/>)$#D', $svg ) ) {
+			return false;
+		}
+		foreach ( preg_split( '#(<[^<>]*>)#', $svg, -1, PREG_SPLIT_DELIM_CAPTURE ) as $i => $token ) {
+			if ( 0 === $i % 2 ) {
+				if ( preg_match( '/[<>&]/', $token ) ) {
+					return false;
+				}
+				continue;
+			}
+			if ( preg_match( '#^</(?:' . self::SVG_TAGS . ')\s*>$#D', $token ) ) {
+				continue;
+			}
+			if ( ! preg_match( '#^<(?:' . self::SVG_TAGS . ')((?:\s+[A-Za-z][A-Za-z:-]*[0-9]*\s*=\s*(?:"[^"&]*"|\'[^\'&]*\'))*)\s*/?>$#D', $token, $tag ) ) {
+				return false;
+			}
+			preg_match_all( '#([A-Za-z][A-Za-z:-]*[0-9]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')#', $tag[1], $attributes, PREG_SET_ORDER );
+			foreach ( $attributes as $a ) {
+				$name = strtolower( $a[1] );
+				$text = $a[3] ?? $a[2];
+				if ( 'xmlns' === $name || 'xmlns:xlink' === $name ) {
+					$ok = ( 'xmlns' === $name ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xlink' ) === $text;
+				} elseif ( 'href' === $name || 'xlink:href' === $name ) {
+					$ok = (bool) preg_match( '/^#[\w-]+$/D', $text );
+				} else {
+					$bare = preg_replace( '/url\(\s*#[\w-]+\s*\)/i', '', $text );
+					$ok   = 0 !== strpos( $name, 'on' ) && 'style' !== $name && ( false === strpos( $name, ':' ) || 'xml:space' === $name ) && ! preg_match( '/url|(?:java|vb)script|\\\\|data:|import|expression/i', $bare );
+				}
+				if ( ! $ok ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	const TOKEN = '#(<!--.*?-->|</?[a-z](?:"[^"]*"|\'[^\']*\'|[^\'">])*>)#is';
 
 	/**

@@ -188,17 +188,26 @@ class GAM_Divi {
 				'path' => $path,
 				'name' => $n->name,
 			);
-			$label = $attrs['module']['meta']['adminLabel']['desktop']['value'] ?? '';
+			if ( 'divi/global-layout' === $n->name ) { // What this page changes about the shared item is all there is to show here.
+				$local = $attrs['localAttrs'] ?? array();
+				$local = is_string( $local ) ? json_decode( $local, true ) : $local;
+				$attrs = array_merge( is_array( $local ) ? $local : array(), $attrs );
+			}
+			$label = $attrs['module']['meta']['adminLabel']['desktop']['value'] ?? ( $attrs['localAttrs']['module']['meta']['adminLabel']['desktop']['value'] ?? '' );
 			if ( is_string( $label ) && '' !== $label ) {
 				$item['label'] = $label;
 			}
 			foreach ( array( 'title', 'content', 'button', 'name', 'image' ) as $key ) {
 				$text = $attrs[ $key ]['innerContent']['desktop']['value'] ?? '';
 				$text = is_array( $text ) ? ( $text['text'] ?? ( $text['src'] ?? '' ) ) : $text;
-				if ( is_string( $text ) && '' !== trim( wp_strip_all_tags( $text ) ) ) {
+				if ( is_string( $text ) && 0 !== strpos( $text, 'data:' ) && '' !== trim( wp_strip_all_tags( $text ) ) ) {
 					$item['text'] = mb_substr( trim( wp_strip_all_tags( $text ) ), 0, 100 );
 					break;
 				}
+			}
+			$text = isset( $item['text'] ) ? '' : self::first_text( $attrs );
+			if ( '' !== $text ) {
+				$item['text'] = mb_substr( $text, 0, 100 );
 			}
 			if ( isset( $attrs['globalModule'] ) ) {
 				$item['global_layout'] = $attrs['globalModule'];
@@ -210,6 +219,27 @@ class GAM_Divi {
 			$out[] = $item;
 		}
 		return $out;
+	}
+
+	/** The first setting that is named like a text and holds one. Modules of other plugins use names of their own. */
+	private static function first_text( $attrs, $name = '', $depth = 0 ) {
+		foreach ( $depth < 8 ? $attrs : array() as $key => $v ) {
+			$key = (string) $key;
+			if ( in_array( $key, array( 'module', 'decoration', 'css', 'meta', 'localAttrs' ), true ) ) {
+				continue;
+			}
+			$own = in_array( $key, array( 'innerContent', 'advanced', 'desktop', 'value' ), true ) ? $name : $key;
+			if ( is_array( $v ) ) {
+				$text = self::first_text( $v, $own, $depth + 1 );
+			} else {
+				$text = is_string( $v ) && $depth && preg_match( '/title|heading|text|content|body|name|label|description|quote|author/i', $own ) && ! preg_match( '/color|font|align|size|style|tag|level|position|anim|show|use|icon|type|orient|width|class|url|link/i', $own ) ? trim( wp_strip_all_tags( $v ) ) : '';
+				$text = preg_match( '/^(?:on|off|none|true|false|[\\d.]+(?:px|em|rem|%|vw|vh)?|\\$variable\\(.*)$/is', $text ) ? '' : $text;
+			}
+			if ( '' !== $text ) {
+				return $text;
+			}
+		}
+		return '';
 	}
 
 	/** Rules Divi's own editor keeps to. Returned as sentences, so that old ones on a page can be told from new ones. */
@@ -354,12 +384,15 @@ class GAM_Divi {
 				unset( $old->{$key} );
 			} else {
 				$old->{$key} = self::merge( $old->{$key} ?? null, $value );
+				if ( $value && $old->{$key} instanceof stdClass && ! get_object_vars( $old->{$key} ) ) {
+					unset( $old->{$key} ); // Its last setting was just removed.
+				}
 			}
 		}
 		return $old;
 	}
 
-	private static function piece( $edit ) {
+	private static function piece( $edit, $whole = false ) {
 		if ( ! isset( $edit['content'] ) || ! is_string( $edit['content'] ) ) {
 			return self::bad( 'gam_missing_fields', 'content must be block markup.' );
 		}
@@ -374,7 +407,73 @@ class GAM_Divi {
 		foreach ( self::flat( $nodes ) as $n ) {
 			$n->fresh = true;
 		}
+		while ( ! $whole && self::is_space( $nodes[0] ) ) {
+			array_shift( $nodes );
+		}
+		while ( ! $whole && self::is_space( end( $nodes ) ) ) {
+			array_pop( $nodes );
+		}
 		return $nodes;
+	}
+
+	private static function is_space( $node ) {
+		return $node && null === $node->name && '' === trim( $node->text );
+	}
+
+	/** The line break (or nothing) that stands between two blocks: here if possible, or else elsewhere on the page. */
+	private static function gap( $page, $parent ) {
+		foreach ( array_merge( array( $parent, $page ), self::flat( $page->children ) ) as $n ) {
+			$list = $n->children;
+			foreach ( $list as $i => $child ) {
+				if ( null === $child->name || ! isset( $list[ $i + 1 ] ) ) {
+					continue;
+				}
+				if ( null !== $list[ $i + 1 ]->name ) {
+					return '';
+				}
+				if ( isset( $list[ $i + 2 ] ) && null !== $list[ $i + 2 ]->name && self::is_space( $list[ $i + 1 ] ) ) {
+					return $list[ $i + 1 ]->text;
+				}
+			}
+		}
+		foreach ( array_merge( array( $parent, $page ), self::flat( $page->children ) ) as $n ) {
+			if ( $n->children && self::is_space( $n->children[0] ) ) {
+				return $n->children[0]->text;
+			}
+		}
+		return '';
+	}
+
+	/** Put blocks in a parent, with the same line breaks as between the others. */
+	private static function place( $parent, $index, $nodes, $gap ) {
+		$blocks = self::blocks( $parent->children );
+		$space  = function () use ( $gap ) {
+			return '' === $gap ? array() : array( self::node( null, $gap ) );
+		};
+		if ( isset( $blocks[ $index ] ) ) {
+			array_splice( $parent->children, array_search( $blocks[ $index ], $parent->children, true ), 0, array_merge( $nodes, $space() ) );
+		} elseif ( $blocks ) {
+			array_splice( $parent->children, array_search( end( $blocks ), $parent->children, true ) + 1, 0, array_merge( $space(), $nodes ) );
+		} else {
+			$text             = array_filter( $parent->children, function ( $n ) {
+				return ! self::is_space( $n );
+			} );
+			$parent->children = array_merge( array_values( $text ), $space(), $nodes, $space() );
+		}
+	}
+
+	/** Take a block out, and one of the two line breaks around it. */
+	private static function take( $parent, $node ) {
+		$at     = array_search( $node, $parent->children, true );
+		$before = $at && self::is_space( $parent->children[ $at - 1 ] );
+		$after  = isset( $parent->children[ $at + 1 ] ) && self::is_space( $parent->children[ $at + 1 ] );
+		$first  = self::blocks( $parent->children )[0] === $node;
+		if ( $before && ( ! $first || $after ) ) {
+			// The first block shares the line break at the start with its parent, so the one after it goes.
+			array_splice( $parent->children, $first ? $at : $at - 1, 2 );
+		} else {
+			array_splice( $parent->children, $at, $after && $first ? 2 : 1 );
+		}
 	}
 
 	private static function insert( $page, $edit, $nodes ) {
@@ -386,13 +485,12 @@ class GAM_Divi {
 			}
 			$parent = $spot['node'];
 		}
-		$blocks   = self::blocks( $parent->children );
-		$index    = isset( $edit['index'] ) ? (int) $edit['index'] : count( $blocks );
-		$position = isset( $blocks[ $index ] ) ? array_search( $blocks[ $index ], $parent->children, true ) : count( $parent->children );
+		$blocks = self::blocks( $parent->children );
+		$index  = isset( $edit['index'] ) ? (int) $edit['index'] : count( $blocks );
 		if ( $index < 0 || $index > count( $blocks ) ) {
 			return self::bad( 'gam_bad_path', 'index must be between 0 and ' . count( $blocks ) . '.' );
 		}
-		array_splice( $parent->children, $position, 0, $nodes );
+		self::place( $parent, $index, $nodes, self::gap( $page, $parent ) );
 		return null;
 	}
 
@@ -441,17 +539,18 @@ class GAM_Divi {
 		if ( $moving && in_array( $moving['node'], self::flat( array( $spot['node'] ) ), true ) ) {
 			return self::bad( 'gam_bad_edit', 'A block cannot be moved into itself.' );
 		}
-		array_splice( $spot['parent']->children, $spot['position'], 1 );
+		$parent = $moving ? $moving['node'] : $page;
+		$gap    = self::gap( $page, $parent );
+		self::take( $spot['parent'], $spot['node'] );
 		if ( 'remove' === $op ) {
 			return null;
 		}
-		$parent = $moving ? $moving['node'] : $page;
 		$blocks = self::blocks( $parent->children );
 		$index  = isset( $edit['index'] ) ? (int) $edit['index'] : count( $blocks );
 		if ( $index < 0 || $index > count( $blocks ) ) {
 			return self::bad( 'gam_bad_path', 'index must be between 0 and ' . count( $blocks ) . '.' );
 		}
-		array_splice( $parent->children, isset( $blocks[ $index ] ) ? array_search( $blocks[ $index ], $parent->children, true ) : count( $parent->children ), 0, array( $spot['node'] ) );
+		self::place( $parent, $index, array( $spot['node'] ), $gap );
 		return null;
 	}
 
@@ -473,7 +572,7 @@ class GAM_Divi {
 			return self::bad( 'gam_missing_fields', 'Send content (the whole layout as block markup) or edits (a list of changes).' );
 		}
 		if ( $has ) {
-			$nodes = self::piece( $p );
+			$nodes = self::piece( $p, true );
 			if ( is_wp_error( $nodes ) ) {
 				return $nodes;
 			}
@@ -512,7 +611,7 @@ class GAM_Divi {
 				$n->text = $r;
 				continue;
 			}
-			if ( ! empty( $n->fresh ) && 0 === strpos( $n->name, 'divi/' ) && 'divi/placeholder' !== $n->name && empty( $n->attrs->builderVersion ) && self::version() ) {
+			if ( ! empty( $n->fresh ) && 0 === strpos( $n->name, 'divi/' ) && ! in_array( $n->name, array( 'divi/placeholder', 'divi/global-layout' ), true ) && empty( $n->attrs->builderVersion ) && self::version() ) {
 				$n->attrs->builderVersion = self::version(); // Without it, Divi takes the block for an old one and converts it.
 				$n->dirty                 = true;
 			}
@@ -525,7 +624,7 @@ class GAM_Divi {
 				$n->attrs = $clean;
 				$n->dirty = true;
 			}
-			if ( $registered && ! empty( $n->fresh ) && 0 === strpos( $n->name, 'divi/' ) && ! isset( $registered[ $n->name ] ) && 'divi/placeholder' !== $n->name ) {
+			if ( $registered && ! empty( $n->fresh ) && 0 === strpos( $n->name, 'divi/' ) && ! isset( $registered[ $n->name ] ) && ! in_array( $n->name, array( 'divi/placeholder', 'divi/global-layout', 'divi/global-slot' ), true ) ) {
 				$notes[ $n->name ] = 'Divi does not list a module named ' . $n->name . '. If the name is wrong, nothing will show.';
 			}
 		}
@@ -654,6 +753,26 @@ class GAM_Divi {
 		} ) );
 	}
 
+	/** Settings per module in the layouts of this site. Modules don't register all of theirs, such as css. */
+	private static function settings_in_use() {
+		global $wpdb;
+		$out   = array();
+		$types = array_merge( array_keys( GAM_Content::types() ), self::LAYOUTS );
+		$ids   = $wpdb->get_col( $wpdb->prepare( // phpcs:ignore WordPress.DB
+			"SELECT ID FROM {$wpdb->posts} WHERE post_status NOT IN ('trash','auto-draft','inherit') AND post_content LIKE %s AND post_type IN (" . implode( ',', array_fill( 0, count( $types ), '%s' ) ) . ') ORDER BY post_modified_gmt DESC LIMIT 200', // phpcs:ignore WordPress.DB
+			array_merge( array( '%<!-- wp:divi/%' ), $types )
+		) );
+		foreach ( $ids as $id ) {
+			$content = $wpdb->get_var( $wpdb->prepare( "SELECT post_content FROM {$wpdb->posts} WHERE ID = %d", $id ) ); // phpcs:ignore WordPress.DB
+			preg_match_all( self::TOKEN, (string) $content, $found, PREG_SET_ORDER );
+			foreach ( $found as $m ) {
+				$attrs = json_decode( trim( $m['attrs'] ?? '' ), true );
+				$out[ $m['name'] ] = ( $out[ $m['name'] ] ?? array() ) + ( is_array( $attrs ) ? array_diff_key( $attrs, array( 'builderVersion' => 1 ) ) : array() );
+			}
+		}
+		return $out;
+	}
+
 	/** Every module on this site, other plugins' included. */
 	public static function modules() {
 		$error = self::need_divi();
@@ -662,20 +781,21 @@ class GAM_Divi {
 		}
 		$items = array();
 		$own   = self::module_names();
+		$used  = self::settings_in_use();
 		foreach ( WP_Block_Type_Registry::get_instance()->get_all_registered() as $name => $type ) {
 			$attrs = is_array( $type->attributes ) ? array_keys( $type->attributes ) : array();
 			if ( in_array( $name, $own, true ) || in_array( 'module', $attrs, true ) ) {
 				$items[] = array(
 					'name'  => $name,
 					'title' => (string) $type->title,
-					'attrs' => $attrs,
+					'attrs' => array_values( array_unique( array_merge( $attrs, array_keys( $used[ $name ] ?? array() ) ) ) ),
 				);
 			}
 		}
 		return array(
 			'divi'  => self::version(),
 			'items' => $items,
-			'note'  => $items ? 'To see the exact settings of a module, read a page that uses it.' : 'Divi does not list its modules here. Read a page that uses the module you need.',
+			'note'  => $items ? 'attrs holds the settings a module registers, and any others that pages on this site use. To see their exact form, read a page that uses the module.' : 'Divi does not list its modules here. Read a page that uses the module you need.',
 		);
 	}
 

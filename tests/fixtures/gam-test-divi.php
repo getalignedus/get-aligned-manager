@@ -51,8 +51,11 @@ add_action( 'init', function () {
 		};
 		return '<div class="et_pb_' . $name . '">' . $get( 'title' ) . $get( 'content' ) . $get( 'button' ) . $content . '</div>';
 	};
-	foreach ( array( 'placeholder', 'section', 'row', 'row-inner', 'column', 'column-inner', 'group', 'text', 'heading', 'button', 'code', 'image', 'blurb', 'fullwidth-header', 'shortcode-module', 'global-layout' ) as $name ) {
+	foreach ( array( 'placeholder', 'section', 'row', 'row-inner', 'column', 'column-inner', 'group', 'text', 'heading', 'button', 'code', 'image', 'blurb', 'menu', 'fullwidth-header', 'shortcode-module', 'global-layout' ) as $name ) {
 		register_block_type( 'divi/' . $name, array( 'title' => $name, 'attributes' => array( 'module' => array( 'type' => 'object' ) ), 'render_callback' => $box ) );
+	}
+	foreach ( array( 'dipi/hover-box', 'dipi/carousel' ) as $name ) { // Modules of another plugin.
+		register_block_type( $name, array( 'title' => $name, 'attributes' => array( 'module' => array( 'type' => 'object' ) ), 'render_callback' => $box ) );
 	}
 } );
 

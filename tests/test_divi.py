@@ -130,6 +130,103 @@ admin.save(enabled=1, allow_full=1)
 s, u = undo(back)
 check("Undo cannot bring the script back after the switch is off", s == 403 and code(u) == "gam_scripts_off" and raw(pid) == original, u)
 
+# ---------------------------------------------------------------- markup as real Divi 5.19 writes it
+section("Markup in the form real Divi writes")
+svg64 = lambda t: "data:image/svg+xml;base64," + base64.b64encode(t.encode()).decode()
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="540" viewBox="0 0 1080 540">\n    <g fill="none" fill-rule="evenodd">\n        <path fill="#EBEBEB" d="M0 0h1080v540H0z"/>\n        <circle fill-opacity=".05" cx="331" cy="148" r="70"/>\n    </g>\n</svg>\n'
+HOLE = svg64(SVG)
+blurb = lambda src, title="Fast": b("blurb", {"title": {"innerContent": v({"text": title})}, "imageIcon": {"innerContent": v({"useIcon": "on", "src": src, "icon": {"unicode": "&#xe03a;", "type": "divi", "weight": "400"}})}, "css": v({"mainElement": "margin: 0"}), **V})
+third = lambda name, attrs: b("text", attrs).replace("wp:divi/text", "wp:" + name)
+MENU = b("global-slot", {"module": {"meta": {"adminLabel": v("Menu")}}, "builderVersion": "5.18.2", "slotId": "00000000-0000-4000-8000-000000000000"}, "\n" + b("menu", {"module": {"decoration": {"attributes": {"attributes": [{"id": "a1", "name": "alt", "value": "Logo", "adminLabel": "Image Alt", "targetElement": "logo"}], **v({"attributes": [{"id": "a2", "name": "class", "value": "main-menu", "adminLabel": "CSS Class", "targetElement": "main"}]})}}}, "builderVersion": "5.18.2"}) + "\n")
+mods = [
+    blurb(HOLE),
+    b("heading", {"title": {"innerContent": v("Heading text"), "decoration": {"font": {"font": v({"headingLevel": "h2", "weight": "700"})}}}, "builderVersion": "5.18.2", "modulePreset": ["abcde12345"]}),
+    b("button", {"button": {"innerContent": v({"text": "Read more", "linkUrl": '$variable({"type":"content","value":{"name":"post_link_url_page","settings":{"post_id":"1"}}})$'})}, **V}),
+    third("dipi/hover-box", {"module": {"advanced": {"text": {"text": v({"orientation": "center"})}}}, "content_title": {"innerContent": v("Hover title"), "decoration": {"font": {"font": v({"headingLevel": "h3"})}}}, "body_text": {"innerContent": v("<p>Hover body</p>")}, **V}),
+    third("dipi/carousel", {"autoplay": {"advanced": v("on")}, "speed": {"advanced": v("500")}, "loop": {"advanced": v("on")}, **V}),
+    b("global-layout", {"globalModule": "77", "localAttrs": {"module": {"meta": {"adminLabel": v("Shared banner")}}}}),
+    MENU,
+]
+real = "\n".join(["<!-- wp:divi/placeholder -->", b("section", {"module": {"meta": {"adminLabel": v("Reviews")}}, "builderVersion": "5.18.2"}, "\n" + b("row", V, "\n" + b("column", {"css": v({"mainElement": "margin: 0"}), **V}, "\n" + "\n\n".join(mods) + "\n") + "\n") + "\n"), "<!-- /wp:divi/placeholder -->"])
+
+s, r = call("POST", "/content", {"title": "Real Divi, dry", "dry_run": True})
+s2, new = call("POST", "/content", {"title": "Real Divi"})
+check("A draft has no slug yet, and dry run says so too", r["slug"] == new["slug"] == "" and r["suggested_slug"] == "real-divi-dry" and new["suggested_slug"] == "real-divi", [r, new])
+check("A new item comes with links to edit and preview it", f"post.php?post={new['id']}&action=edit" in new["edit_link"] and "preview=true" in new["preview_link"], new)
+R = f"/content/{new['id']}/divi"
+s, r = call("PATCH", R, {"content": real})
+check("A whole layout with Divi's own picture placeholder is saved exactly, on a new page", s == 200 and raw(new["id"]) == real and not r["notes"], r)
+edit = lambda *e: call("PATCH", R, {"edits": list(e)})
+s, r = edit({"op": "set", "path": "0.0.0.1", "attrs": {"title": {"innerContent": v("Other")}}})
+check("Edit another block next to a placeholder", s == 200 and HOLE in raw(new["id"]), r)
+undo(r)
+s, r = edit({"op": "set", "path": "0.0.0.0", "attrs": {"title": {"innerContent": v({"text": "Faster"})}}})
+check("Edit another setting of the block that holds it", s == 200 and HOLE in raw(new["id"]) and "Faster" in raw(new["id"]), r)
+undo(r)
+
+fine = {
+    "a percent-encoded drawing": "data:image/svg+xml;charset=utf-8," + urllib.parse.quote(SVG),
+    "a drawing with a gradient, a title and an XML line": svg64('<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-label="Description"><title>Logo</title><defs><linearGradient id="a"><stop offset="0" stop-color="#fff"/></linearGradient></defs><rect fill="url(#a)" width="9" height="9"/><use xlink:href="#a"/></svg>'),
+    "a PNG": "data:image/png;base64,iVBORw0KGgo=",
+}
+wrong = {
+    "javascript:": "javascript:alert(1)",
+    "data:text/html": "data:text/html;base64," + base64.b64encode(b"<script>1</script>").decode(),
+    "a script in the SVG": svg64("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>1</script></svg>"),
+    "a script behind a prefix": svg64('<svg xmlns:s="http://www.w3.org/2000/svg"><s:script>1</s:script></svg>'),
+    "onload": svg64('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'),
+    "onload after a slash": svg64('<svg/onload=alert(1)></svg>'),
+    "foreign HTML": svg64('<svg><foreignObject><body>x</body></foreignObject></svg>'),
+    "an animation": svg64('<svg><rect><set attributeName="href" to="javascript:alert(1)"/></rect></svg>'),
+    "a link": svg64('<svg><a href="https://x.example"><rect/></a></svg>'),
+    "an outside reference": svg64('<svg><use href="https://x.example/a.svg#b"/></svg>'),
+    "an outside fill": svg64('<svg><rect fill="url(https://x.example/#b)"/></svg>'),
+    "a style element": svg64('<svg><style>@import "https://x.example"</style></svg>'),
+    "an entity": svg64('<!DOCTYPE svg [<!ENTITY x "y">]><svg>&x;</svg>'),
+    "an encoded entity": svg64('<svg><use href="&#106;avascript:alert(1)"/></svg>'),
+    "HTML called SVG": svg64("<html><svg></svg></html>"),
+    "something that is not base64": "data:image/svg+xml;base64,PHN2Zy<b>",
+    "a percent-encoded script": "data:image/svg+xml," + urllib.parse.quote("<svg><script>1</script></svg>"),
+    "a space in front of a bad SVG": " data:image/ svg+xml;base64," + base64.b64encode(b"<svg><script>1</script></svg>").decode(),
+}
+src = lambda x: {"op": "set", "path": "0.0.0.0", "attrs": {"imageIcon": {"innerContent": v({"src": x})}}}
+answers = {k: call("PATCH", R, {"edits": [src(x)], "dry_run": True}) for k, x in fine.items()}
+check("Accepted as a picture: " + ", ".join(fine), all(s == 200 and r["changed"] for s, r in answers.values()), answers)
+answers = {k: edit(src(x)) for k, x in wrong.items()}
+check("Refused as a picture: " + ", ".join(wrong), all(s == 422 and code(r) == "gam_unsafe_html" for s, r in answers.values()) and raw(new["id"]) == real, {k: a for k, a in answers.items() if a[0] != 422})
+s, r = edit({"op": "set", "path": "0.0.0.2", "attrs": {"button": {"innerContent": v({"linkUrl": svg64(SVG.replace("70", "71"))})}}})
+check("Even a harmless SVG is refused as the address of a link", s == 422, r)
+
+s, r = call("GET", R + "?outline_only=1")
+col = r["outline"][0]["children"][0]["children"][0]["children"]
+check("The outline shows text of other plugins' modules, and labels of shared items", col[3].get("text") == "Hover title" and col[5].get("label") == "Shared banner" and "text" not in col[4] and col[6]["label"] == "Menu" and col[6]["children"][0]["name"] == "divi/menu", col)
+s, r = call("GET", "/divi/modules")
+attrs = {i["name"]: i["attrs"] for i in r["items"]}
+check("The module list has settings that are used here but not registered", {"module", "css", "imageIcon"} <= set(attrs["divi/blurb"]) and "css" in attrs["divi/column"] and {"autoplay", "speed", "loop"} <= set(attrs["dipi/carousel"]), attrs)
+
+between = lambda: raw(new["id"]).count("-->\n\n<!--")
+COL = "0.0.0"
+s, r = edit({"op": "insert", "parent": COL, "index": 0, "content": text("a")}, {"op": "insert", "parent": COL, "content": "\n" + text("z") + "\n"}, {"op": "copy", "path": COL + ".2"})
+now = raw(new["id"])
+check("Insert and copy keep the page's line breaks between neighbours", s == 200 and between() == len(mods) + 2 and "--><!--" not in now and "\n\n\n" not in now, now)
+undo(r)
+s, r = edit({"op": "move", "path": COL + ".0", "parent": COL, "index": 3}, {"op": "move", "path": COL + ".6", "parent": COL, "index": 0})
+now = raw(new["id"])
+check("Move leaves no extra blank lines", s == 200 and between() == len(mods) - 1 and "--><!--" not in now and "\n\n\n" not in now and len(now) == len(real), now)
+undo(r)
+s, r = edit({"op": "move", "path": COL + ".1", "parent": COL, "index": 4}, {"op": "move", "path": COL + ".4", "parent": COL, "index": 1})
+s2, r2 = edit({"op": "copy", "path": "0"}, {"op": "remove", "path": "0"})
+check("Moving a block there and back, or copying one and removing the first, gives the same page", s == s2 == 200 and not r["changed"] and raw(new["id"]) == real, [r, r2])
+s, r = call("PATCH", D, {"edits": [{"op": "copy", "path": "0.0.0.0"}]})
+check("A page without line breaks doesn't get any", s == 200 and raw(pid).count("\n") == original.count("\n"), raw(pid))
+undo(r)
+s, r = edit({"op": "set", "path": COL + ".4", "attrs": {"speed": {"advanced": {"desktop": {"value": None}}}}})
+check("Removing the last setting of a group removes the group", s == 200 and '"speed"' not in raw(new["id"]) and '"loop":{"advanced"' in raw(new["id"]), r)
+undo(r)
+s, r = call("PATCH", D, {"edits": [{"op": "set", "path": "0.0.0.0", "attrs": {"customField": {"list": None}}}]})
+check("... but not empty ones that were there before", s == 200 and '"customField":{"empty":{}}' in raw(pid), raw(pid))
+undo(r)
+
 section("Safety")
 wp('update_option("gam_test_divi_filter", 1);')
 s, r = call("PATCH", D, {"edits": [{"op": "insert", "parent": "0.0.0", "content": text("<p>FILTERME</p>")}]})

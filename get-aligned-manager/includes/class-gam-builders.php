@@ -415,6 +415,10 @@ class GAM_Builders {
 		}
 		// Browsers ignore control characters and spaces inside "javascript:".
 		$bare = preg_replace( '/[\x00-\x20\x7f]+/', '', html_entity_decode( $value, ENT_QUOTES, 'UTF-8' ) );
+		if ( 0 === stripos( $bare, 'data:image/svg' ) ) {
+			// Fine as a picture, but never as the address of a link.
+			return ! preg_match( '/link|href/i', (string) strstr( $path, '.' ) ) && GAM_HTML::safe_svg_address( $value ) ? $value : new WP_Error( 'gam_unsafe_html', $path . ': an SVG address is only allowed for a picture, and only if it holds a plain drawing without scripts, styles or outside links. Upload the picture instead.', array( 'status' => 422 ) );
+		}
 		if ( preg_match( '#^(?:javascript:|vbscript:|data:[a-z]+/(?!(?:png|jpe?g|gif|webp)[;,]))#i', $bare ) ) {
 			return new WP_Error( 'gam_unsafe_html', $path . ': script links are not allowed.', array( 'status' => 422 ) );
 		}

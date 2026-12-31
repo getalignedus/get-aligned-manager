@@ -199,6 +199,7 @@ All of these answer **403** to a blog key, and to every key while **Allow full s
 | `POST /content` | Create. `type` defaults to `page` and `status` to `draft` |
 | `GET /content/{id}` | One item, with its raw content |
 | `PATCH /content/{id}` | Edit any of the fields below |
+| `POST /content` answer | Includes `edit_link` and `preview_link`, for someone signed in to wp-admin. WordPress gives a draft no `slug` until it is published, so there is a `suggested_slug` |
 | `POST /content/{id}/copy` | Make a new draft from an existing item: content, builder layout, template, terms, image and custom fields. Takes the same fields as `POST /content`. SEO fields are not copied |
 | `GET /content/{id}/fields`, `PATCH /content/{id}/fields` | Custom fields, Advanced Custom Fields included: `{"fields": {"city": "Denver"}}`. `null` empties one |
 | `GET /authors` | ID and public name of everyone who can be an author |
@@ -210,11 +211,11 @@ All of these answer **403** to a blog key, and to every key while **Allow full s
 | `GET /content/{id}/layout` | Layout of a page made with Divi 4, WPBakery, Avada, Beaver Builder, Bricks, Oxygen or Breakdance: an outline with paths, and the content. `path=0.1.0` for one element, `text=` to search, `outline_only=1` |
 | `PATCH /content/{id}/layout` | Change such a layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page; name the `builder` if there are several |
 | `GET /layouts` | Headers, footers, templates and library items of page builders. Change them with the routes above |
-| `GET /divi/modules` | The Divi modules on this site |
+| `GET /divi/modules` | The Divi modules on this site, with the settings each one registers or that pages here use |
 | `GET /divi/design`, `PATCH /divi/design` | Divi `colors`, `variables`, `theme_colors`, `theme_fonts`, `presets`. `full=1` shows presets with all their settings |
 | `GET /divi/templates`, `POST /divi/templates`, `PATCH /divi/templates/{id}` | Theme Builder templates: `title`, `default`, `enabled`, `use_on`, `exclude_from`, `header`, `body`, `footer` |
 | `POST /divi/templates/{id}/trash` | Take a template out of the Theme Builder. Its layouts are kept |
-| `GET /library?search=…&missing_alt=1`, `GET /library/{id}` | All media |
+| `GET /library?search=…&missing_alt=1`, `GET /library/{id}` | All media. `search` looks at titles, captions, descriptions and filenames |
 | `PATCH /library/{id}` | Change `alt`, `title` or `caption` of any item |
 | `GET /terms?taxonomy=category`, `POST /terms`, `PATCH /terms/{id}` | Categories, tags and other terms: `name`, `slug`, `description`, `parent` |
 | `GET /menus`, `POST /menus`, `PATCH /menus/{id}` | Menus: `name`, `items` (nested through `children`), `locations` |
@@ -319,7 +320,8 @@ A normal content edit never overwrites a builder page.
 ]}
 ```
 
-- `set` changes only the settings you send; `null` removes one. `replace` takes `path` and `content`. Blocks you don't touch stay the same, byte for byte.
+- `set` changes only the settings you send; `null` removes one. `replace` takes `path` and `content`. Blocks you don't touch stay the same, byte for byte. New and moved blocks get the line breaks the page already uses.
+- Divi's own picture placeholder (a `data:image/svg+xml` address) can be used as a picture. An SVG with scripts, styles, animation or outside links is refused.
 - Read the module first and copy how its settings are written. Divi ignores settings it doesn't know.
 - Theme Builder headers, bodies and footers, and Divi Library items, are edited with the same route, using their `layout_id`.
 - A header or footer can be shared by several templates. To give one template its own, send `content` with `separate: true`.
@@ -410,10 +412,10 @@ Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (P
 - the 52 original checks for blog keys;
 - 62 checks for Divi 4, WPBakery and Avada, and 83 for Bricks, Oxygen, Breakdance and GeneratePress Elements, **with sample data and stand-ins**;
 - 39 checks with the real Beaver Builder (free version), GeneratePress and GenerateBlocks, on WordPress 7.2;
-- 58 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
+- 74 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
 - 45 checks on a site with real plugins (Elementor 4.4.5 and 4.4.6, ElementsKit Lite, Advanced Custom Fields, Custom Post Type UI, Yoast SEO 29.1, Redirection and OceanWP with a child theme), on WordPress 7.2;
 - 137 checks for administrator access: both switches, other keys refused on every route, the confirmation, the last administrator, hidden passwords, unsafe zip files, and a plugin that attacks the keys and switches;
-- 398 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
+- 399 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
 - the update from 1.0.1 through WordPress's own background updater: plugin stays active, settings are kept, old keys stay blog keys;
 - a real minor WordPress update (7.1.4 to 7.1.5), and editing pages in real Elementor (3.35).
 

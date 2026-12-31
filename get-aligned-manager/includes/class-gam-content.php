@@ -543,12 +543,14 @@ class GAM_Content {
 		}
 
 		if ( $dry ) {
+			$suggested = $slug ? $slug : self::suggested_slug( 0, $new['fields']['post_title'], $type, $parent );
+			$waits     = ! $slug && in_array( $new['fields']['post_status'], array( 'draft', 'pending' ), true );
 			return array(
 				'type'   => $type,
 				'status' => $new['fields']['post_status'],
-				'slug'   => $slug ? $slug : sanitize_title( $title ),
+				'slug'   => $waits ? '' : $suggested,
 				'notes'  => $new['notes'],
-			);
+			) + ( $waits ? array( 'suggested_slug' => $suggested ) : array() );
 		}
 		$author = (int) GAM_Settings::get( 'author_id' );
 		$id     = self::save( array_merge(
@@ -601,7 +603,20 @@ class GAM_Content {
 		$out              = self::format( $id );
 		$out['notes']     = $new['notes'];
 		$out['change_id'] = is_wp_error( $change ) ? 0 : $change;
+		if ( '' === $out['slug'] ) {
+			$out['suggested_slug'] = self::suggested_slug( $id, $out['title'], $type, $out['parent'] );
+		}
+		// Both only work for someone who is signed in to wp-admin.
+		$out['edit_link'] = admin_url( 'post.php?post=' . $id . '&action=edit' );
+		if ( is_post_type_viewable( $type ) ) {
+			$out['preview_link'] = (string) get_preview_post_link( $id );
+		}
 		return $out;
+	}
+
+	/** WordPress gives a draft no slug until it is published. This is the one it would get now. */
+	private static function suggested_slug( $id, $title, $type, $parent ) {
+		return wp_unique_post_slug( sanitize_title( $title ), $id, 'publish', $type, $parent );
 	}
 
 	public static function update( $p, $dry ) {
@@ -795,7 +810,15 @@ class GAM_Content {
 				),
 			);
 		}
+		$by_file = function ( $where ) use ( $args ) {
+			global $wpdb;
+			return '' === $where ? $where : $wpdb->prepare( " AND ( ( 1=1 $where ) OR {$wpdb->posts}.ID IN ( SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wp_attached_file' AND meta_value LIKE %s ) )", '%' . $wpdb->esc_like( $args['s'] ) . '%' ); // phpcs:ignore WordPress.DB
+		};
+		if ( isset( $args['s'] ) ) {
+			add_filter( 'posts_search', $by_file );
+		}
 		$q = new WP_Query( $args );
+		remove_filter( 'posts_search', $by_file );
 		return array(
 			'items' => array_map( array( __CLASS__, 'format_media' ), $q->posts ),
 			'total' => (int) $q->found_posts,
