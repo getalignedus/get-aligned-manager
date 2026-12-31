@@ -5,7 +5,7 @@ from full_common import *
 section("Keys and levels")
 html = admin.settings()
 check("Settings page warns about full access keys", "almost as powerful as an administrator password" in html, html[:300])
-check("Full site access is off on a fresh site", wp('echo json_encode(array_values(array_intersect_key(GAM_Settings::all(), array_flip(GAM_Settings::FULL_SWITCHES))));') == "[false,false,false]")
+check("Full site access is off on a fresh site", wp('echo json_encode(array_values(array_intersect_key(GAM_Settings::all(), array_flip(GAM_Settings::FULL_SWITCHES))));') == "[false,false,false,false]")
 k, html = admin.create_key("No confirmation", level="full")
 check("Full key without the confirmation tick is refused", k is None and "tick the box" in html, k)
 k, html = admin.create_key("Plain")

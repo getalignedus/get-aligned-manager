@@ -13,7 +13,8 @@ Options: `make-site.sh WORK_DIR [PORT] [WORDPRESS_VERSION] [PLUGIN_FOLDER]`. Set
 | Suite | Checks | Site |
 |---|---|---|
 | `test_api.py` | 52: everything a blog key can do. Always uses port 8089 | default |
-| `test_full_access.py` | 108: levels, blog keys refused on every full route, switches, log, wp-admin screen, uninstall | default |
+| `test_admin_access.py` | 137: administrator access | default |
+| `test_full_access.py` | 145: levels, blog keys refused on every full route, switches, log, wp-admin screen, uninstall | default |
 | `test_full_content.py` | 154: pages, Elementor data, media, terms, menus, CSS, settings, block themes, undo | default |
 | `test_full_extensions.py` | 98: plugins, themes, theme files, path tricks, rollback | default |
 | `test_divi.py` | 58: Divi 5 pages, Theme Builder and global design, with a stand-in for Divi | default |

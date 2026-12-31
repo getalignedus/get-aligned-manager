@@ -16,12 +16,14 @@ class GAM_Actions {
 	 * name => array( HTTP method, path, callback, description, capabilities to lend, rule )
 	 * Anything but GET is a write: it accepts dry_run and is logged.
 	 * Rule "site" refuses multisite networks; "files" also needs permission to change files on the server.
+	 * The actions in GAM_Admin_Actions have a seventh value: "admin" needs an administrator access key,
+	 * and "confirm" also needs a second request that repeats the code from the first.
 	 */
 	public static function all() {
 		$design = array( 'edit_theme_options' );
 		$ext    = array( 'activate_plugins', 'update_plugins', 'install_plugins', 'switch_themes', 'update_themes', 'install_themes', 'update_core', 'edit_theme_options' );
 		$id     = '/(?P<id>\d+)';
-		return array(
+		return GAM_Admin_Actions::all() + array(
 			'actions.list'      => array( 'GET', '/actions', array( __CLASS__, 'describe' ), 'This list' ),
 
 			'types.list'        => array( 'GET', '/types', array( 'GAM_Content', 'list_types' ), 'Content types, their taxonomies and templates' ),
@@ -110,17 +112,25 @@ class GAM_Actions {
 			return $error;
 		}
 		$action = $all[ $name ];
+		$admin  = ! empty( $action[6] );
+		$error  = $admin ? GAM_Auth::admin_error() : null;
+		if ( $error ) {
+			GAM_Log::add( 'admin.denied', 'denied', $name . ': ' . $error->get_error_code() );
+			return $error;
+		}
 		$params = is_array( $params ) ? $params : array();
 		$write  = 'GET' !== $action[0];
 		$dry    = $write && isset( $params['dry_run'] ) && rest_sanitize_boolean( $params['dry_run'] );
 		$caps   = $action[4] ?? array();
 		if ( 'content' === $caps ) {
 			$caps = GAM_Content::caps();
+		} elseif ( $admin ) {
+			$caps = array_merge( GAM_Auth::admin_caps(), GAM_Content::caps() );
 		} elseif ( 'all' === $caps ) {
 			$caps = array_merge( GAM_Content::caps(), $all['plugin.activate'][4] );
 		}
 
-		$result = GAM_Auth::with_caps( $caps, function () use ( $action, $params, $write, $dry ) {
+		$result = GAM_Auth::with_caps( $caps, function () use ( $name, $action, $params, $write, $dry ) {
 			$rule = $action[5] ?? '';
 			if ( $rule ) {
 				$ok = GAM_Extensions::allowed( 'files' === $rule );
@@ -128,8 +138,11 @@ class GAM_Actions {
 					return $ok;
 				}
 			}
+			if ( 'confirm' === ( $action[6] ?? '' ) ) {
+				return GAM_Admin_Actions::confirmed( $name, $action[2], $params, $dry );
+			}
 			return $write ? call_user_func( $action[2], $params, $dry ) : call_user_func( $action[2], $params );
-		} );
+		}, $admin );
 
 		$object = isset( $params['id'] ) && is_scalar( $params['id'] ) ? absint( $params['id'] ) : 0;
 		if ( is_wp_error( $result ) ) {
@@ -137,7 +150,7 @@ class GAM_Actions {
 			if ( ! is_array( $data ) || ! isset( $data['status'] ) ) {
 				$result = new WP_Error( $result->get_error_code(), $result->get_error_message(), array( 'status' => 500 ) );
 			}
-			if ( $write ) {
+			if ( $write && 'gam_confirm_needed' !== $result->get_error_code() ) {
 				GAM_Log::add( $name, 'error', ( $dry ? '(dry run) ' : '' ) . self::target( $params ) . $result->get_error_code() . ': ' . $result->get_error_message(), $object );
 			}
 			return $result;
@@ -169,13 +182,16 @@ class GAM_Actions {
 	public static function describe() {
 		$out = array();
 		foreach ( self::all() as $name => $action ) {
+			if ( ! empty( $action[6] ) && ! GAM_Auth::is_admin_key() ) {
+				continue;
+			}
 			$out[] = array(
 				'action'      => $name,
 				'method'      => $action[0],
 				'path'        => str_replace( '(?P<id>\d+)', '{id}', $action[1] ),
 				'description' => $action[3],
 				'dry_run'     => 'GET' !== $action[0],
-			);
+			) + ( 'confirm' === ( $action[6] ?? '' ) ? array( 'confirm' => true ) : array() );
 		}
 		return array( 'items' => $out );
 	}

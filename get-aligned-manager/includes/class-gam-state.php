@@ -22,12 +22,27 @@ class GAM_State {
 		'_et_header_layout_id', '_et_header_layout_enabled', '_et_body_layout_id', '_et_body_layout_enabled', '_et_footer_layout_id', '_et_footer_layout_enabled',
 	);
 
+	// Things only an administrator access key can change, and the class that looks after each.
+	const ADMIN_KINDS = array(
+		'user'         => 'GAM_Users',
+		'comment'      => 'GAM_Comments',
+		'option'       => 'GAM_Options',
+		'core_options' => 'GAM_Options',
+		'post_meta'    => 'GAM_Options',
+		'widgets'      => 'GAM_Classic',
+		'theme_mods'   => 'GAM_Classic',
+		'cron_event'   => 'GAM_System',
+	);
+
 	const POST_FIELDS = array( 'post_title', 'post_content', 'post_excerpt', 'post_name', 'post_status', 'post_parent', 'menu_order', 'post_author', 'post_date', 'post_date_gmt' );
 
 	/**
 	 * @return array|null|WP_Error
 	 */
 	public static function capture( $kind, $target ) {
+		if ( isset( self::ADMIN_KINDS[ $kind ] ) ) {
+			return call_user_func( array( self::ADMIN_KINDS[ $kind ], 'capture' ), $kind, $target );
+		}
 		switch ( $kind ) {
 			case 'post':
 				return self::capture_post( (int) $target );
@@ -82,6 +97,9 @@ class GAM_State {
 
 	/** A state with its packed parts opened, for looking at the text in it. */
 	public static function texts( $kind, $state ) {
+		if ( 'GAM_Options' === ( self::ADMIN_KINDS[ $kind ] ?? '' ) && is_array( $state ) ) {
+			return array_map( array( 'GAM_Options', 'unpack' ), $state );
+		}
 		if ( 'theme_file' === $kind && isset( $state['content'] ) ) {
 			return array( base64_decode( $state['content'] ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
 		}
@@ -105,6 +123,10 @@ class GAM_State {
 	 * Site rules that also apply to undoing.
 	 */
 	public static function allowed( $kind, $target ) {
+		if ( isset( self::ADMIN_KINDS[ $kind ] ) && '' !== GAM_Auth::current_key_id() ) {
+			$error = GAM_Auth::admin_error();
+			return $error ? $error : true;
+		}
 		if ( 'theme_file' === $kind ) {
 			$file = GAM_Theme_Files::locate_target( $target );
 			return is_wp_error( $file ) ? $file : GAM_Theme_Files::allowed();
@@ -119,6 +141,9 @@ class GAM_State {
 	 * @return true|array|WP_Error an array is a health report
 	 */
 	public static function restore( $kind, $target, $state, $change_id = 0 ) {
+		if ( isset( self::ADMIN_KINDS[ $kind ] ) ) {
+			return call_user_func( array( self::ADMIN_KINDS[ $kind ], 'restore' ), $kind, $target, $state );
+		}
 		switch ( $kind ) {
 			case 'post':
 				return self::restore_post( (int) $target, $state );

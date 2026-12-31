@@ -7,14 +7,19 @@ if ( ! defined( 'ABSPATH' ) ) {
  * API keys. A key looks like  gam_<12 hex id>.<40 char secret>.
  * Only a SHA-256 hash of the secret is stored; the full key is shown once, when it is created.
  *
- * Every key has a level: "blog" (posts and images only) or "full" (the whole site).
+ * Every key has a level: "blog" (posts and images only), "full" (the whole site) or "admin" (also users,
+ * deleting for good, and everything else an administrator can do).
  * A record without a level, or with anything unexpected in it, is a blog key.
  */
 class GAM_Keys {
 
 	const OPTION     = 'gam_keys';
 	const LEVEL_BLOG = 'blog';
-	const LEVEL_FULL = 'full';
+	const LEVEL_FULL  = 'full';
+	const LEVEL_ADMIN = 'admin';
+
+	/** Is the plugin itself writing the keys? See GAM_Auth::shield(). */
+	public static $saving = false;
 
 	public static function all() {
 		$keys = get_option( self::OPTION );
@@ -22,7 +27,9 @@ class GAM_Keys {
 	}
 
 	private static function save( $keys ) {
+		self::$saving = true;
 		update_option( self::OPTION, $keys, false );
+		self::$saving = false;
 	}
 
 	public static function get( $id ) {
@@ -31,10 +38,11 @@ class GAM_Keys {
 	}
 
 	/**
-	 * The level of a key record. Only the exact value "full" gives full access.
+	 * The level of a key record. Only the exact values "full" and "admin" give more than blog access.
 	 */
 	public static function level( $record ) {
-		return is_array( $record ) && isset( $record['level'] ) && self::LEVEL_FULL === $record['level'] ? self::LEVEL_FULL : self::LEVEL_BLOG;
+		$level = is_array( $record ) && isset( $record['level'] ) ? $record['level'] : '';
+		return in_array( $level, array( self::LEVEL_FULL, self::LEVEL_ADMIN ), true ) ? $level : self::LEVEL_BLOG;
 	}
 
 	/**
@@ -57,7 +65,7 @@ class GAM_Keys {
 		if ( '' !== GAM_Auth::current_key_id() ) {
 			return new WP_Error( 'gam_not_allowed', __( 'Keys cannot be created through the API.', 'get-aligned-manager' ) );
 		}
-		if ( self::LEVEL_BLOG !== $level && ( self::LEVEL_FULL !== $level || ! self::can_manage_full() ) ) {
+		if ( self::LEVEL_BLOG !== $level && ( ! in_array( $level, array( self::LEVEL_FULL, self::LEVEL_ADMIN ), true ) || ! self::can_manage_full() ) ) {
 			return new WP_Error( 'gam_not_allowed', __( 'Only an administrator signed in to wp-admin can create a full access key.', 'get-aligned-manager' ) );
 		}
 		$user_id = self::automation_user_id( true );
@@ -80,7 +88,7 @@ class GAM_Keys {
 			'revoked'       => false,
 		);
 		self::save( $keys );
-		GAM_Log::add( 'key.create', 'ok', ( self::LEVEL_FULL === $level ? 'FULL ACCESS key "' : 'Key "' ) . $keys[ $id ]['label'] . '" created by user ' . get_current_user_id(), 0, $id );
+		GAM_Log::add( 'key.create', 'ok', ( self::LEVEL_ADMIN === $level ? 'ADMINISTRATOR ACCESS key "' : ( self::LEVEL_FULL === $level ? 'FULL ACCESS key "' : 'Key "' ) ) . $keys[ $id ]['label'] . '" created by user ' . get_current_user_id(), 0, $id );
 		return array(
 			'id'  => $id,
 			'key' => 'gam_' . $id . '.' . $secret,

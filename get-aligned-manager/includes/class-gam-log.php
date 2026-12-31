@@ -64,8 +64,9 @@ class GAM_Log {
 		$limit  = max( 1, min( 500, (int) $limit ) );
 		$offset = max( 0, (int) $offset );
 		$table  = self::table();
+		$where  = '' === GAM_Auth::current_key_id() || GAM_Auth::is_admin_key() ? '1 = 1' : "action NOT IN ('" . implode( "','", array_keys( GAM_Admin_Actions::all() ) ) . "')";
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $table ORDER BY id DESC LIMIT %d OFFSET %d", $limit, $offset ), ARRAY_A );
+		return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $table WHERE $where ORDER BY id DESC LIMIT %d OFFSET %d", $limit, $offset ), ARRAY_A );
 	}
 
 	/**

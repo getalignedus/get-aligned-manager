@@ -137,12 +137,20 @@ class GAM_Changes {
 		return $wpdb->get_row( $wpdb->prepare( "SELECT * FROM $table WHERE id = %d", $id ), ARRAY_A );
 	}
 
+	/** A full access key does not see what administrator access was used for, such as people's names. */
+	private static function visible() {
+		if ( '' === GAM_Auth::current_key_id() || GAM_Auth::is_admin_key() ) {
+			return '1 = 1';
+		}
+		return "action NOT IN ('" . implode( "','", array_keys( GAM_Admin_Actions::all() ) ) . "') AND kind NOT IN ('" . implode( "','", array_keys( GAM_State::ADMIN_KINDS ) ) . "')";
+	}
+
 	public static function recent( $limit = 50, $offset = 0 ) {
 		global $wpdb;
 		$table = self::table();
 		// The saved state can be large, so it is left out here.
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, created_gmt, actor, action, kind, target, summary, status, undo_note, undone_gmt FROM $table ORDER BY id DESC LIMIT %d OFFSET %d", max( 1, min( 200, (int) $limit ) ), max( 0, (int) $offset ) ), ARRAY_A );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, created_gmt, actor, action, kind, target, summary, status, undo_note, undone_gmt FROM $table WHERE " . self::visible() . ' ORDER BY id DESC LIMIT %d OFFSET %d', max( 1, min( 200, (int) $limit ) ), max( 0, (int) $offset ) ), ARRAY_A );
 		return array_map( array( __CLASS__, 'format' ), (array) $rows );
 	}
 

@@ -179,7 +179,7 @@ class GAM_Theme_Files {
 		switch ( $file['ext'] ) {
 			case 'php':
 				if ( ! GAM_Settings::get( 'allow_theme_php' ) ) {
-					return $fail( 'gam_theme_php_off', 'Editing PHP files is switched off on this site. An administrator can tick "Allow PHP edits in the child theme" under Settings > Get Aligned Manager.', 403 );
+					return $fail( 'gam_theme_php_off', 'Editing PHP files is switched off on this site. An administrator can tick "Allow PHP code" under Settings > Get Aligned Manager.', 403 );
 				}
 				try {
 					token_get_all( $content, TOKEN_PARSE );

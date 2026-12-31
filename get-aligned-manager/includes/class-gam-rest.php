@@ -229,13 +229,14 @@ class GAM_REST {
 			'seo_plugins'          => GAM_SEO::active_plugins(),
 			'cache_plugins'        => $cache,
 		);
-		if ( GAM_Keys::LEVEL_FULL === GAM_Keys::level( $key ) ) {
-			// Only for full keys. Blog keys get exactly what they always got.
-			$out['key_level']   = GAM_Keys::LEVEL_FULL;
+		if ( GAM_Keys::LEVEL_BLOG !== GAM_Keys::level( $key ) ) {
+			// Not for blog keys, which get exactly what they always got.
+			$out['key_level']   = GAM_Keys::level( $key );
 			$out['full_access'] = GAM_Auth::is_full();
 			if ( GAM_Auth::is_full() ) {
 				$ok = GAM_Theme_Files::allowed();
 
+				$out['admin_access']    = GAM_Auth::is_admin_key();
 				$out['allow_scripts']   = (bool) GAM_Settings::get( 'allow_scripts' );
 				$out['allow_theme_php'] = (bool) GAM_Settings::get( 'allow_theme_php' );
 				$out['file_edits']      = true === $ok;

@@ -11,7 +11,7 @@ class GAM_Settings {
 	const OPTION = 'gam_settings';
 
 	// Switches that only someone who may create full keys can change.
-	const FULL_SWITCHES = array( 'allow_full', 'allow_scripts', 'allow_theme_php' );
+	const FULL_SWITCHES = array( 'allow_full', 'allow_scripts', 'allow_theme_php', 'allow_admin' );
 
 	public static function defaults() {
 		return array(
@@ -25,6 +25,7 @@ class GAM_Settings {
 			'allow_full'       => false,     // May full access keys use the full-site routes? Off = they work like blog keys.
 			'allow_scripts'    => false,     // May full access keys add scripts, iframes, forms and other raw HTML?
 			'allow_theme_php'  => false,     // May full access keys edit PHP files in a child theme?
+			'allow_admin'      => false,     // May administrator access keys use the administrator routes? Off = they work like full keys.
 			'scripts_off_gmt'  => '',        // When allow_scripts was last switched off. Set by sanitize(); see GAM_Changes::blocked().
 		);
 	}
@@ -63,6 +64,12 @@ class GAM_Settings {
 
 		foreach ( self::FULL_SWITCHES as $switch ) {
 			$out[ $switch ] = GAM_Keys::can_manage_full() ? ! empty( $input[ $switch ] ) : (bool) self::get( $switch );
+		}
+
+		// Turning this one on takes a second tick, in the same form.
+		if ( $out['allow_admin'] && ! self::get( 'allow_admin' ) && empty( $input['confirm_admin'] ) ) {
+			$out['allow_admin'] = false;
+			add_settings_error( 'gam_settings', 'gam_confirm_admin', __( 'Full administrator access was not switched on. Tick the box below it as well, to say that you understand what it can do.', 'get-aligned-manager' ) );
 		}
 
 		$out['scripts_off_gmt'] = self::get( 'allow_scripts' ) && ! $out['allow_scripts'] ? gmdate( 'Y-m-d H:i:s' ) : (string) self::get( 'scripts_off_gmt' );

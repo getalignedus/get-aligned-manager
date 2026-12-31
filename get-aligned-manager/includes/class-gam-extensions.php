@@ -8,7 +8,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class GAM_Extensions {
 
-	private static function load() {
+	public static function load() {
 		require_once ABSPATH . 'wp-admin/includes/admin.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		require_once ABSPATH . 'wp-admin/includes/plugin-install.php';
@@ -37,17 +37,17 @@ class GAM_Extensions {
 	}
 
 	/** Is this Get Aligned Manager itself, by whatever file or folder? */
-	private static function is_self( $file ) {
+	public static function is_self( $file ) {
 		return strtolower( strtok( (string) $file, '/' ) ) === strtolower( dirname( plugin_basename( GAM_FILE ) ) )
 			|| 0 === strpos( strtolower( (string) $file ), 'get-aligned-manager' );
 	}
 
-	private static function self_error() {
+	public static function self_error() {
 		return new WP_Error( 'gam_self', 'Get Aligned Manager cannot change itself through the API.', array( 'status' => 403 ) );
 	}
 
 	/** @return array|WP_Error plugin data */
-	private static function find_plugin( $p ) {
+	public static function find_plugin( $p ) {
 		self::load();
 		$file    = isset( $p['plugin'] ) && is_string( $p['plugin'] ) ? $p['plugin'] : '';
 		$plugins = get_plugins();
@@ -61,14 +61,14 @@ class GAM_Extensions {
 	}
 
 	/** @return WP_Theme|WP_Error */
-	private static function find_theme( $p ) {
+	public static function find_theme( $p ) {
 		self::load();
 		$slug   = isset( $p['theme'] ) && is_string( $p['theme'] ) ? $p['theme'] : '';
 		$themes = wp_get_themes( array( 'errors' => null ) );
 		return isset( $themes[ $slug ] ) ? $themes[ $slug ] : new WP_Error( 'gam_not_found', 'This theme is not installed. Use the "theme" value from GET /themes.', array( 'status' => 404 ) );
 	}
 
-	private static function health_note( $health ) {
+	public static function health_note( $health ) {
 		return 'unverified' === $health['status'] ? $health['problems'] : array();
 	}
 
@@ -76,7 +76,7 @@ class GAM_Extensions {
 	/* Backups of a folder, for putting the old version back               */
 	/* ------------------------------------------------------------------ */
 
-	private static function backup( $path, $name ) {
+	public static function backup( $path, $name ) {
 		global $wp_filesystem;
 		// WordPress's own place for this. It empties the folder once a week.
 		$dir = WP_CONTENT_DIR . '/upgrade-temp-backup/gam-' . $name . '-' . bin2hex( random_bytes( 6 ) );
@@ -95,7 +95,7 @@ class GAM_Extensions {
 		return $dir;
 	}
 
-	private static function put_back( $dir, $path, $is_dir ) {
+	public static function put_back( $dir, $path, $is_dir ) {
 		global $wp_filesystem;
 		if ( $is_dir ) {
 			$wp_filesystem->delete( $path, true );
@@ -209,7 +209,7 @@ class GAM_Extensions {
 	}
 
 	/** @return WP_Error|null */
-	private static function upgrader_error( $upgrader, $result ) {
+	public static function upgrader_error( $upgrader, $result ) {
 		$error = null;
 		if ( is_array( $result ) ) {
 			$result = reset( $result );
@@ -592,6 +592,7 @@ class GAM_Extensions {
 		$version = get_bloginfo( 'version' );
 		$all     = array();
 		$minor   = null;
+		$newest  = null;
 		$updates = get_site_transient( 'update_core' ); // Read directly: get_core_updates() leaves minor updates out.
 		foreach ( isset( $updates->updates ) ? (array) $updates->updates : array() as $u ) {
 			if ( ! is_object( $u ) || ! in_array( $u->response, array( 'upgrade', 'autoupdate' ), true ) || ! preg_match( '/^[0-9.]+$/', $u->current ) || ! version_compare( $u->current, $version, '>' ) ) {
@@ -601,10 +602,13 @@ class GAM_Extensions {
 			if ( self::branch( $u->current ) === self::branch( $version ) && ( ! $minor || version_compare( $u->current, $minor->current, '>' ) ) ) {
 				$minor = $u;
 			}
+			if ( ! $newest || version_compare( $u->current, $newest->current, '>' ) ) {
+				$newest = $u;
+			}
 		}
 		$all = array_values( array_unique( $all ) );
 		usort( $all, 'version_compare' );
-		return array( $all, $minor );
+		return array( $all, $minor, $newest );
 	}
 
 	public static function core( $p ) {
@@ -618,16 +622,26 @@ class GAM_Extensions {
 			'php'             => PHP_VERSION,
 			'updates'         => $all,
 			'minor_update'    => $minor ? $minor->current : null,
-			'notes'           => array_diff( $all, array( $minor ? $minor->current : '' ) ) ? array( 'Major updates are only reported. Install them from wp-admin after a backup.' ) : array(),
+			'notes'           => array_diff( $all, array( $minor ? $minor->current : '' ) ) ? array( 'Major updates need an administrator access key (POST /core/upgrade) or wp-admin. Make a backup first.' ) : array(),
 		);
 	}
 
-	public static function update_core( $p, $dry ) {
+	/** The newest version, major ones included. Needs an administrator access key. */
+	public static function upgrade_core( $p, $dry ) {
+		return self::update_core( $p, $dry, true );
+	}
+
+	public static function update_core( $p, $dry, $major = false ) {
 		self::load();
-		list( , $minor ) = self::core_offers();
-		$old             = get_bloginfo( 'version' );
+		list( , $minor, $newest ) = self::core_offers();
+
+		$minor = $major ? $newest : $minor;
+		$old   = get_bloginfo( 'version' );
+		if ( $major && ! $minor ) {
+			return new WP_Error( 'gam_no_update', 'There is no update for WordPress ' . $old . '. GET /core?refresh=1 checks again.', array( 'status' => 409 ) );
+		}
 		if ( ! $minor ) {
-			return new WP_Error( 'gam_no_update', 'There is no minor update for WordPress ' . $old . '. Major updates have to be done in wp-admin.', array( 'status' => 409 ) );
+			return new WP_Error( 'gam_no_update', 'There is no minor update for WordPress ' . $old . '. Major updates need an administrator access key (POST /core/upgrade) or wp-admin.', array( 'status' => 409 ) );
 		}
 		$plan = array(
 			'old_version' => $old,

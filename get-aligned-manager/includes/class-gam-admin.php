@@ -57,9 +57,9 @@ class GAM_Admin {
 	public static function handle_create_key() {
 		self::guard( 'gam_create_key' );
 		$label  = isset( $_POST['label'] ) ? sanitize_text_field( wp_unslash( $_POST['label'] ) ) : '';
-		$level  = isset( $_POST['level'] ) && GAM_Keys::LEVEL_FULL === $_POST['level'] ? GAM_Keys::LEVEL_FULL : GAM_Keys::LEVEL_BLOG;
-		if ( GAM_Keys::LEVEL_FULL === $level && empty( $_POST['confirm_full'] ) ) {
-			$result = new WP_Error( 'gam_not_confirmed', __( 'No key was created. To create a full access key, tick the box that says you understand what it can do.', 'get-aligned-manager' ) );
+		$level  = isset( $_POST['level'] ) && in_array( $_POST['level'], array( GAM_Keys::LEVEL_FULL, GAM_Keys::LEVEL_ADMIN ), true ) ? $_POST['level'] : GAM_Keys::LEVEL_BLOG;
+		if ( GAM_Keys::LEVEL_BLOG !== $level && empty( $_POST[ 'confirm_' . $level ] ) ) {
+			$result = new WP_Error( 'gam_not_confirmed', __( 'No key was created. To create a full or administrator access key, tick the box that says you understand what it can do.', 'get-aligned-manager' ) );
 		} else {
 			$result = GAM_Keys::create( $label, $level );
 		}
@@ -156,7 +156,7 @@ class GAM_Admin {
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Get Aligned Manager', 'get-aligned-manager' ); ?></h1>
-			<p><?php esc_html_e( 'Lets your agency\'s automated tools work on this site with an API key. A blog key can only publish posts and upload images. A full access key can also change pages, menus, plugins, themes and some settings, but only while "Full site access" is on below. No key can sign in to wp-admin or touch users and passwords.', 'get-aligned-manager' ); ?></p>
+			<p><?php esc_html_e( 'Lets your agency\'s automated tools work on this site with an API key. A blog key can only publish posts and upload images. A full access key can also change pages, menus, plugins, themes and some settings, but only while "Full site access" is on below. An administrator access key can also manage users, delete things for good and change every setting, but only while "Full administrator access" is on too. No key can sign in to wp-admin, read passwords, or change keys and the switches on this page.', 'get-aligned-manager' ); ?></p>
 
 			<?php if ( $notice ) : ?>
 				<div class="notice notice-<?php echo esc_attr( $notice[0] ); ?>"><p><?php echo esc_html( $notice[1] ); ?></p></div>
@@ -172,6 +172,8 @@ class GAM_Admin {
 
 			<?php if ( ! $s['enabled'] ) : ?>
 				<div class="notice notice-error"><p><?php esc_html_e( 'Automation is switched OFF. Every API call is refused.', 'get-aligned-manager' ); ?></p></div>
+			<?php elseif ( $s['allow_full'] && $s['allow_admin'] ) : ?>
+				<div class="notice notice-warning"><p><strong><?php esc_html_e( 'Full administrator access is ON.', 'get-aligned-manager' ); ?></strong> <?php esc_html_e( 'Administrator access keys can do almost everything you can, including managing users and deleting things for good. Switch it off when the work is done.', 'get-aligned-manager' ); ?></p></div>
 			<?php elseif ( $s['allow_full'] ) : ?>
 				<div class="notice notice-info"><p><?php esc_html_e( 'Full site access is ON. Full access keys can change this site. Switch it off when the work is done.', 'get-aligned-manager' ); ?></p></div>
 			<?php endif; ?>
@@ -234,8 +236,14 @@ class GAM_Admin {
 							<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[allow_scripts]" value="1" <?php checked( $s['allow_scripts'] ); ?>> <?php esc_html_e( 'Allow scripts and embeds', 'get-aligned-manager' ); ?></label>
 							<p class="description"><?php esc_html_e( 'Lets full access keys add scripts, iframes (such as maps), forms and other raw code to pages. While this is off, what is already there can stay but nothing new can be added.', 'get-aligned-manager' ); ?></p>
 							<br>
-							<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[allow_theme_php]" value="1" <?php checked( $s['allow_theme_php'] ); ?>> <?php esc_html_e( 'Allow PHP edits in the child theme', 'get-aligned-manager' ); ?></label>
-							<p class="description"><?php esc_html_e( 'The most powerful option: PHP code can do anything on the site, including things keys are otherwise never allowed to do. Turn it on only while a theme change needs it.', 'get-aligned-manager' ); ?></p>
+							<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[allow_theme_php]" value="1" <?php checked( $s['allow_theme_php'] ); ?>> <?php esc_html_e( 'Allow PHP code', 'get-aligned-manager' ); ?></label>
+							<p class="description"><?php esc_html_e( 'The most powerful option: PHP code can do anything on the site, including things keys are otherwise never allowed to do. Lets full access keys edit PHP files in the child theme, and administrator access keys install plugins and themes from a zip file. Turn it on only while a change needs it.', 'get-aligned-manager' ); ?></p>
+							<br>
+							<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[allow_admin]" value="1" <?php checked( $s['allow_admin'] ); ?>> <strong style="color:#b32d2e"><?php esc_html_e( 'Allow full administrator access', 'get-aligned-manager' ); ?></strong></label>
+							<p class="description"><?php esc_html_e( 'Only for administrator access keys, and only while "Allow full site access" is on too. Lets them create, change and delete users and send password links, delete content, plugins and themes for good, change every setting including the site address and admin email, install major WordPress updates, moderate comments, and use other plugins\' own settings. Someone with such a key could make themselves an administrator. Dangerous actions need a second, confirming request, and administrators get an email when an administrator account is added or changed.', 'get-aligned-manager' ); ?></p>
+							<?php if ( ! $s['allow_admin'] ) : ?>
+								<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[confirm_admin]" value="1"> <?php esc_html_e( 'I understand, and I want to switch on full administrator access for this site.', 'get-aligned-manager' ); ?></label>
+							<?php endif; ?>
 						</fieldset></td>
 					</tr>
 				</table>
@@ -262,6 +270,17 @@ class GAM_Admin {
 							<p class="description"><?php esc_html_e( 'The key will only work as a blog key until you also tick "Allow full site access" above.', 'get-aligned-manager' ); ?></p>
 						<?php endif; ?>
 					</div>
+					<p>
+						<label><input type="radio" name="level" value="admin"> <strong><?php esc_html_e( 'Administrator access key', 'get-aligned-manager' ); ?></strong> <?php esc_html_e( '(most powerful): everything above, plus users, deleting for good and every setting.', 'get-aligned-manager' ); ?></label>
+					</p>
+					<div style="border-left:4px solid #b32d2e;background:#fff;padding:8px 14px;margin:0 0 12px 24px;max-width:680px">
+						<p><strong><?php esc_html_e( 'Warning: treat this key like your own administrator password.', 'get-aligned-manager' ); ?></strong>
+						<?php esc_html_e( 'Whoever has it can add an administrator, delete content for good and take over the site. Choose a full access key unless the work really needs this.', 'get-aligned-manager' ); ?></p>
+						<p><label><input type="checkbox" name="confirm_admin" value="1"> <?php esc_html_e( 'I understand, and I want to create a key that can do almost everything I can.', 'get-aligned-manager' ); ?></label></p>
+						<?php if ( ! $s['allow_admin'] || ! $s['allow_full'] ) : ?>
+							<p class="description"><?php esc_html_e( 'The extra powers only work while "Allow full site access" and "Allow full administrator access" are both ticked above.', 'get-aligned-manager' ); ?></p>
+						<?php endif; ?>
+					</div>
 				<?php endif; ?>
 				<?php submit_button( __( 'Create key', 'get-aligned-manager' ), 'secondary', 'submit', false ); ?>
 			</form>
@@ -282,7 +301,7 @@ class GAM_Admin {
 				<?php foreach ( array_reverse( $keys ) as $k ) : ?>
 					<tr>
 						<td><?php echo esc_html( $k['label'] ); ?></td>
-						<td><?php echo GAM_Keys::LEVEL_FULL === GAM_Keys::level( $k ) ? '<strong style="color:#b32d2e">' . esc_html__( 'Full access', 'get-aligned-manager' ) . '</strong>' : esc_html__( 'Blog', 'get-aligned-manager' ); ?></td>
+						<td><?php echo GAM_Keys::LEVEL_BLOG === GAM_Keys::level( $k ) ? esc_html__( 'Blog', 'get-aligned-manager' ) : '<strong style="color:#b32d2e">' . ( GAM_Keys::LEVEL_ADMIN === GAM_Keys::level( $k ) ? esc_html__( 'Administrator access', 'get-aligned-manager' ) : esc_html__( 'Full access', 'get-aligned-manager' ) ) . '</strong>'; ?></td>
 						<td><code>gam_<?php echo esc_html( $k['id'] ); ?>.…</code></td>
 						<td><?php echo self::fmt_time( $k['created_gmt'] ); // phpcs:ignore WordPress.Security.EscapeOutput ?></td>
 						<td><?php echo self::fmt_time( $k['last_used_gmt'] ); // phpcs:ignore WordPress.Security.EscapeOutput ?><?php echo $k['last_ip'] ? ' <span class="description">(' . esc_html( $k['last_ip'] ) . ')</span>' : ''; ?></td>

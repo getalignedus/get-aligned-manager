@@ -20,8 +20,13 @@ class GAM_Health {
 	public static function ping() {
 		nocache_headers();
 		header( 'Content-Type: text/plain; charset=utf-8' );
-		echo 'gam-ok';
+		echo 'gam-ok ' . esc_html( self::site_mark() );
 		exit;
+	}
+
+	/** Tells this site apart from another one that has this plugin too. */
+	public static function site_mark() {
+		return substr( hash_hmac( 'sha256', 'gam-site', wp_salt( 'nonce' ) ), 0, 16 );
 	}
 
 	/**

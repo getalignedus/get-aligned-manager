@@ -6,6 +6,7 @@ What a key can do depends on its **level**:
 
 - **Blog key** (the default): publish posts and upload images. Nothing else on the site.
 - **Full access key**: manage the whole site. Only an administrator can create one, in wp-admin, and it only works while **Allow full site access** is on for that site.
+- **Administrator access key**: also users, deleting for good, and every setting. It needs a second switch, **Allow full administrator access**.
 
 Keys made before version 1.1.0 are blog keys and stay blog keys. An update never gives a key more access.
 
@@ -27,9 +28,22 @@ Keys made before version 1.1.0 are blog keys and stay blog keys. An update never
 | Site title, tagline, time zone, date format, homepage, permalinks | No | Yes |
 | Scripts, embeds and other raw HTML | No | Only with an extra switch |
 
-**No key can ever:** sign in to wp-admin or use WordPress's own API; see or change users, passwords, roles or keys; change the site address, admin email or registration settings; delete content, plugins or themes for good; install from a zip file or link; or change or switch off Get Aligned Manager.
+An **administrator access key** can do all of that, and also:
 
-The one exception to keep in mind: **PHP code can do anything on a site.** With **Allow PHP edits in the child theme** on, those limits rest on trust in whoever holds the key. The same goes, less directly, for the plugins a full access key installs.
+- create, change and delete users, and email them a password link;
+- delete content, media, menus, terms, comments, plugins and themes for good;
+- install a plugin or theme from a zip file or link (also needs the PHP switch);
+- install major WordPress updates;
+- change every WordPress setting, including the site address and admin email, and the settings of other plugins;
+- moderate comments, edit widgets and Customizer settings, manage scheduled events, use other plugins' own APIs, and export and import content.
+
+**The plugin gives no key a way to:** sign in to wp-admin or use WordPress's own API; read a password, or see one that a plugin has stored (see below); create, change or list keys; change this plugin's switches, or erase its log; change, switch off or delete Get Aligned Manager; or remove the last administrator.
+
+Three things to weigh before turning the stronger switches on:
+
+- **PHP code can do anything on a site**, including everything in that last list. With **Allow PHP code** on, those limits rest on trust in whoever holds the key. The same goes, less directly, for any plugin a key installs.
+- **An administrator access key can make someone an administrator**, and that person can sign in and change anything, this plugin included. Every administrator gets an email when that happens.
+- **Hidden passwords and keys** in other plugins' settings are recognised by their name and shape. Most are caught, but a plugin that stores one under an unusual name could still show it.
 
 Every change is logged under **Settings → Get Aligned Manager → Recent activity**.
 
@@ -59,7 +73,15 @@ Only do this on sites where the whole site should be managed through the API.
 Two more switches are off by default and only matter for full access keys:
 
 - **Allow scripts and embeds:** new scripts, iframes, forms and JavaScript files. While it's off, embeds that are already on a page can stay, but nothing new can be added.
-- **Allow PHP edits in the child theme:** see the warning above. Turn it on only while a change needs it.
+- **Allow PHP code:** PHP files in the child theme, and zip files with administrator access. See the warning above. Turn it on only while a change needs it.
+
+### Setting up administrator access
+
+Only for work that really needs it, such as managing users. Use a full access key for everything else.
+
+1. Under **Settings**, tick **Allow full site access**, **Allow full administrator access** and the box under it that says you understand, and save.
+2. Under **API keys**, choose **Administrator access key**, tick its box, and click **Create key**. A full access key never becomes one.
+3. Switch it off again when the work is done. The key then works like a full access key.
 
 ## Undo
 
@@ -73,6 +95,7 @@ Everything a full access key changes is listed under **Changes by full access ke
 | Child theme files | |
 | Site settings | |
 | Switching a plugin or theme on or off | |
+| *Administrator access:* user details and roles, comments, widgets, Customizer, settings, scheduled events | *Administrator access:* anything deleted for good, password links, zip installs, and what another plugin did through its own API |
 
 - Undo refuses if the same thing was changed again later, unless you say to overwrite the later change.
 - An undo is itself listed, and can be undone.
@@ -219,6 +242,34 @@ Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, 
 - **Multisite networks:** plugins, themes, theme files and updates aren't available.
 - `DISALLOW_FILE_MODS` and `DISALLOW_FILE_EDIT` in `wp-config.php` are respected.
 
+### Administrator access routes
+
+These answer **403** to every other key, and while **Allow full administrator access** is off. Those marked † need two requests:
+
+1. The first changes nothing. It answers **409** `gam_confirm_needed` with a `plan` of exactly what would happen, and a `confirm` code.
+2. Send the same request again with `"confirm": "<code>"`. The code only fits that key, that request and that outcome, for 15 minutes.
+
+| Route | What it does |
+|---|---|
+| `GET /users` | Users and roles |
+| `POST /users` † | `login`, `email`, `role`, optional `name`, `first_name`, `last_name`. The user gets a link to choose a password; passwords can't be sent |
+| `PATCH /users/{id}` † | Name, email, `role` and so on |
+| `POST /users/{id}/reset-password` † | Email a password link. `lock: true` also ends the old password |
+| `POST /users/{id}/delete` † | `reassign`: ID of the user who gets their content |
+| `GET /comments`, `POST /comments`, `PATCH /comments/{id}` | List, reply (`parent`, `content`), change `status` or `content` |
+| `POST /content/{id}/delete` †, `/library/{id}/delete` †, `/terms/{id}/delete` †, `/menus/{id}/delete` †, `/comments/{id}/delete` † | Delete for good |
+| `POST /plugins/upload` †, `POST /themes/upload` † | Install a zip file: `url` (https) or `data` (base64). `replace: true` overwrites an installed one, and rolls back if the site breaks |
+| `POST /plugins/delete` †, `POST /themes/delete` † | `plugin` or `theme`. Not while it's in use |
+| `POST /core/upgrade` † | Newest WordPress, major versions included. **Can't be rolled back; make a backup first** |
+| `GET /settings/all`, `PATCH /settings/all` † | WordPress's own settings. A new site address is tested first, and the old one put back if this site doesn't answer there |
+| `GET /options`, `PATCH /options` † | Settings of plugins and themes: `search`, or `name`. Change with `value` (all of it) or `merge` (a part). Passwords and keys show as `(hidden)` |
+| `GET /content/{id}/meta`, `PATCH /content/{id}/meta` | Hidden fields that plugins keep with an item |
+| `GET /rest`, `POST /rest` † | Another plugin's own API: `route`, `params`, `method`. Not WordPress's own, and not one for signing in |
+| `GET /widgets`, `PATCH /widgets` | `sidebar` and `items`: `{"id": "text-2"}` keeps one, `{"type": "text", "settings": {...}}` adds one |
+| `GET /customizer`, `PATCH /customizer` | `settings` of the active theme (`search` to find one). `null` puts one back to its default |
+| `GET /cron`, `PATCH /cron`, `POST /cron/run` † | Scheduled events |
+| `GET /export`, `POST /import` † | WordPress export files. Import makes drafts of pages and posts; images, categories, page builder layouts and hidden fields are left out |
+
 ### Page builders
 
 `/status` lists the builders on the site under `page_builders`, with `editable` and how each one was `tested`.
@@ -297,6 +348,10 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 | 403 | `gam_not_own` | Tried to change something the API didn't create |
 | 403 | `gam_full_required` | This needs a full access key |
 | 403 | `gam_full_off` | **Allow full site access** is off on this site |
+| 403 | `gam_admin_required` / `gam_admin_off` | This needs an administrator access key / **Allow full administrator access** is off |
+| 409 | `gam_confirm_needed` | Nothing was changed yet. Check `plan`, then send `confirm` |
+| 409 | `gam_last_admin` | This would leave the site without an administrator |
+| 403 | `gam_off_limits` | Belongs to WordPress or this plugin, or has its own route |
 | 403 | `gam_scripts_off` / `gam_theme_php_off` | This needs one of the extra switches |
 | 403 | `gam_file_mods_off` / `gam_file_edit_off` | `wp-config.php` doesn't allow file changes |
 | 409 | `gam_duplicate_slug` / `gam_duplicate_title` | The post already exists |
@@ -319,7 +374,7 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 - Only a SHA-256 hash of each key is stored; the full key is shown once.
 - Keys are 40 random characters. More than 10 failed attempts from one address in 10 minutes get throttled, but a valid key is never blocked, because automation often runs from shared cloud addresses.
 - The `get-aligned-manager` user can't sign in with a password or an application password.
-- Both levels use that same user and its small role. A full access key borrows the extra permissions it needs in memory, for the length of one action. They're never stored, and permissions over users, options and raw HTML are never lent.
+- Both levels use that same user and its small role. A full access key borrows the extra permissions it needs in memory, for the length of one action. They're never stored, and permissions over users, options and raw HTML are only lent to administrator access routes.
 - Full access keys, and the full access switches, can only be created or changed by someone signed in to wp-admin who can manage both settings and users.
 - Treat a full access key like an administrator password. If one leaks, revoke it, then go through **Changes by full access keys**.
 - On sites without HTTPS (local development only), add `add_filter( 'gam_allow_http', '__return_true' );` to a must-use plugin.
@@ -332,7 +387,8 @@ Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (P
 - 62 checks for Divi 4, WPBakery and Avada, **with sample data and stand-ins**;
 - 58 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
 - 45 checks on a site with real plugins (Elementor 4.4.5 and 4.4.6, ElementsKit Lite, Advanced Custom Fields, Custom Post Type UI, Yoast SEO 29.1, Redirection and OceanWP with a child theme), on WordPress 7.2;
-- 360 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
+- 137 checks for administrator access: both switches, other keys refused on every route, the confirmation, the last administrator, hidden passwords, unsafe zip files, and a plugin that attacks the keys and switches;
+- 397 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
 - the update from 1.0.1 through WordPress's own background updater: plugin stays active, settings are kept, old keys stay blog keys;
 - a real minor WordPress update (7.1.4 to 7.1.5), and editing pages in real Elementor (3.35).
 
