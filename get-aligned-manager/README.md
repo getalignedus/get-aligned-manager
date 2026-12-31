@@ -66,7 +66,7 @@ Everything a full access key changes is listed under **Changes by full access ke
 
 | Can be undone | Can't be undone |
 |---|---|
-| Pages, posts, Elementor and Divi content, image details | Installing or updating a plugin or theme (the old version number is recorded) |
+| Pages, posts, custom fields, Elementor and Divi content, image details | Installing or updating a plugin or theme (the old version number is recorded) |
 | Menus, categories and tags | WordPress updates (the old version number is recorded) |
 | CSS, global styles, templates, Divi templates and global design | Image uploads (delete them in the media library) |
 | Child theme files | |
@@ -175,9 +175,12 @@ All of these answer **403** to a blog key, and to every key while **Allow full s
 | `POST /content` | Create. `type` defaults to `page` and `status` to `draft` |
 | `GET /content/{id}` | One item, with its raw content |
 | `PATCH /content/{id}` | Edit any of the fields below |
+| `POST /content/{id}/copy` | Make a new draft from an existing item: content, builder layout, template, terms, image and custom fields. Takes the same fields as `POST /content`. SEO fields are not copied |
+| `GET /content/{id}/fields`, `PATCH /content/{id}/fields` | Custom fields, Advanced Custom Fields included: `{"fields": {"city": "Denver"}}`. `null` empties one |
+| `GET /authors` | ID and public name of everyone who can be an author |
 | `POST /content/{id}/trash`, `POST /content/{id}/restore` | Move to the trash, and back (`as_draft`) |
-| `GET /content/{id}/elementor` | Elementor data and page settings |
-| `PATCH /content/{id}/elementor` | Replace `data`, `page_settings`, or both. `convert: true` turns a normal page into an Elementor page |
+| `GET /content/{id}/elementor` | Elementor data and page settings. `outline_only=1` for the structure; `css_id`, `css_class`, `element`, `widget` or `text` to find single elements |
+| `PATCH /content/{id}/elementor` | Change single elements with `edits`, or replace `data` or `page_settings`. `convert: true` turns a normal page into an Elementor page |
 | `GET /content/{id}/divi` | Divi 5 layout: an outline with the path of every block, and the block markup. `path=0.1.0` for one block, `outline_only=1` |
 | `PATCH /content/{id}/divi` | Change a Divi 5 layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page |
 | `GET /divi/modules` | The Divi modules on this site |
@@ -203,8 +206,9 @@ All of these answer **403** to a blog key, and to every key while **Allow full s
 | `GET /settings`, `PATCH /settings` | `title`, `tagline`, `timezone`, `date_format`, `homepage` (page ID or `"posts"`), `posts_page`, `permalink_structure` |
 | `GET /undo`, `POST /undo/{change}` | Recent changes; undo one (`force: true` overwrites later changes) |
 
-Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, `parent`, `menu_order`, `template`, `featured_media`, `categories`, `tags`, `terms` (`{"taxonomy": [ids]}`), `seo` (as for posts), and `if_modified_gmt` (refuse if someone changed it since you read it).
+Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, `author`, `parent`, `menu_order`, `template`, `featured_media`, `categories`, `tags`, `terms` (`{"taxonomy": [ids]}`), `seo` (as for posts), and `if_modified_gmt` (refuse if someone changed it since you read it).
 
+- **Small text changes:** send `replace` instead of `content`, e.g. `{"replace": [{"find": "water heaters", "with": "<a href=\"/heaters/\">water heaters</a>"}]}`. The rest of the content stays as it is. The text has to appear exactly once, unless you add `"all": true`.
 - **Read before you write.** `content`, menu `items`, Elementor `data`, CSS and global styles replace what is there.
 - **Menus:** send the `id` of every item you want to keep. Items you leave out are removed.
 - **HTML is never cut silently.** Unsafe markup that isn't already on the page returns **422** and nothing is saved.
@@ -218,11 +222,26 @@ Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, 
 
 | Builder | What a full access key can do | Tested |
 |---|---|---|
-| Elementor | Read and write | With the real builder |
+| Elementor | Read and write, one element at a time or the whole page | With the real builder (free version, 3.35, 4.4.5 and 4.4.6) |
 | Divi 5 | Read and write | **With sample data only.** Divi is paid software, so the tests use a stand-in built from Elegant Themes' documentation. Try it on a staging site first |
 | Divi 4 and all others | Recognised and protected; the title, SEO and other fields can be changed | Read-only |
 
 A normal content edit never overwrites a builder page.
+
+**Elementor.** Name an element by its ID (`element`), its CSS ID (`css_id`) or a CSS class (`css_class`). It has to match exactly one element, or nothing is changed. Everything else on the page stays the same.
+
+```json
+{"edits": [
+  {"op": "replace_text", "css_id": "rebate", "find": "$50 off", "with": "$75 off"},
+  {"op": "set", "css_class": "city-title", "settings": {"title": "Plumber in Boulder"}},
+  {"op": "hide", "element": "1a2b3c4", "on": ["desktop", "tablet", "mobile"]}
+]}
+```
+
+- `show` is the opposite of `hide`; without `on`, both mean every device. `insert`, `replace`, `copy`, `move` and `remove` take `parent`, `index` and `data` as needed.
+- `set` replaces each setting you send, and `null` removes one.
+- Elementor 4's new elements (names starting with `e-`) have strict value types, such as `{"$$type": "string", "value": "h3"}`. A wrong type is refused. They have no hide setting.
+- Saved templates are content of the type `elementor_library`, and work the same way.
 
 **Divi 5.** Each edit names a block by its path in the outline. Edits run in order, and each path refers to the layout as the edits before it left it. If one fails, nothing is saved.
 
@@ -258,6 +277,8 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 | 403 | `gam_file_mods_off` / `gam_file_edit_off` | `wp-config.php` doesn't allow file changes |
 | 409 | `gam_duplicate_slug` / `gam_duplicate_title` | The post already exists |
 | 409 | `gam_builder_content` | The page belongs to a page builder; its content can't be changed this way |
+| 409 | `gam_text_not_found` / `gam_not_unique` | The text or element isn't there, or there is more than one |
+| 500 | `gam_undo_incomplete` | Not everything could be put back. **Check that item** |
 | 409 | `gam_being_edited` | Someone has this page open in the editor |
 | 422 | `gam_bad_layout` | Divi doesn't allow this structure, such as a module directly in a section |
 | 409 | `gam_changed_since` / `gam_modified` | Someone changed this in the meantime |
@@ -285,8 +306,11 @@ Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (P
 
 - the 52 original checks for blog keys;
 - 58 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
-- 356 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
+- 45 checks on a site with real plugins (Elementor 4.4.5 and 4.4.6, ElementsKit Lite, Advanced Custom Fields, Custom Post Type UI, Yoast SEO 29.1, Redirection and OceanWP with a child theme), on WordPress 7.2;
+- 360 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
 - the update from 1.0.1 through WordPress's own background updater: plugin stays active, settings are kept, old keys stay blog keys;
 - a real minor WordPress update (7.1.4 to 7.1.5), and editing pages in real Elementor (3.35).
 
-Not tested: SiteGround or other live hosting, installs from the real WordPress.org (a stand-in was used), Elementor Pro, Yoast SEO and Rank Math with full access keys, real Divi, and the other page builders.
+The suites use a stand-in for WordPress.org. Installing and updating a plugin, and installing a theme, from the real WordPress.org was checked separately.
+
+Not tested: SiteGround or other live hosting, Elementor Pro, Rank Math with full access keys, real Divi, and the other page builders.

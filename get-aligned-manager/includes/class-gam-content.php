@@ -89,6 +89,7 @@ class GAM_Content {
 			'modified_gmt'       => $post->post_modified_gmt,
 			'link'               => get_permalink( $post ),
 			'parent'             => (int) $post->post_parent,
+			'author'             => (int) $post->post_author,
 			'menu_order'         => (int) $post->menu_order,
 			'template'           => get_page_template_slug( $post ) ? get_page_template_slug( $post ) : 'default',
 			'builder'            => GAM_Builders::of( $post ),
@@ -188,6 +189,30 @@ class GAM_Content {
 
 		if ( isset( $p['content'] ) && ( ! $post || ! GAM_Divi::is_layout( $post->post_content ) ) && GAM_Divi::is_layout( (string) $p['content'] ) ) {
 			return $fail( 'gam_builder_content', 'This is a Divi layout. ' . ( $id ? 'Send it to /content/' . $id . '/divi with convert: true.' : 'Create the page without content first, then send the layout to /content/{id}/divi.' ), 409 );
+		}
+		if ( isset( $p['replace'] ) ) {
+			// Change a few words or a link inside the content, and leave the rest of it alone.
+			if ( ! $post || isset( $p['content'] ) || ! is_array( $p['replace'] ) || ! $p['replace'] ) {
+				return $fail( 'gam_bad_field', 'replace must be a list of {"find": "...", "with": "..."}, on an existing item and without content.' );
+			}
+			$p['content'] = $post->post_content;
+			foreach ( array_values( isset( $p['replace']['find'] ) ? array( $p['replace'] ) : $p['replace'] ) as $i => $swap ) {
+				if ( ! is_array( $swap ) || ! isset( $swap['find'], $swap['with'] ) || ! is_string( $swap['find'] ) || ! is_string( $swap['with'] ) || '' === $swap['find'] ) {
+					return $fail( 'gam_bad_field', 'replace[' . $i . '] needs find and with.' );
+				}
+				$count = substr_count( $p['content'], $swap['find'] );
+				if ( ! $count || ( $count > 1 && empty( $swap['all'] ) ) ) {
+					return $fail( 'gam_text_not_found', 'replace[' . $i . ']: ' . ( $count ? 'this text appears ' . $count . ' times. Send a longer piece, or all: true.' : 'this text is not in the content. Read the item and copy it exactly, tags included.' ), 409 );
+				}
+				$p['content'] = str_replace( $swap['find'], $swap['with'], $p['content'] );
+			}
+		}
+		if ( isset( $p['author'] ) ) {
+			$author = is_scalar( $p['author'] ) ? get_userdata( absint( $p['author'] ) ) : null;
+			if ( ! $author || ! user_can( $author, 'edit_posts' ) ) {
+				return $fail( 'gam_bad_author', 'author must be the ID of someone who can write posts. GET /authors lists them.' );
+			}
+			$fields['post_author'] = $author->ID;
 		}
 		foreach ( array(
 			'title'   => 'post_title',
@@ -364,7 +389,55 @@ class GAM_Content {
 		return true;
 	}
 
-	public static function create( $p, $dry ) {
+	/** Names that are public on any blog anyway. No logins, emails or roles. */
+	public static function authors() {
+		$users = get_users( array(
+			'capability' => 'edit_posts',
+			'fields'     => array( 'ID', 'display_name' ),
+			'orderby'    => 'display_name',
+			'number'     => 500,
+		) );
+		return array( 'items' => array_map( function ( $user ) {
+			return array(
+				'id'   => (int) $user->ID,
+				'name' => $user->display_name,
+			);
+		}, $users ) );
+	}
+
+	/** A new item that starts as a copy of another. SEO fields are left out, because no two pages should share them. */
+	public static function copy( $p, $dry ) {
+		$from = self::find( $p['id'] );
+		if ( is_wp_error( $from ) ) {
+			return $from;
+		}
+		if ( isset( $p['content'] ) || isset( $p['replace'] ) ) {
+			return new WP_Error( 'gam_bad_field', 'Copy first, then change the content of the copy.', array( 'status' => 400 ) );
+		}
+		$builder = GAM_Builders::of( $from );
+		if ( isset( GAM_Builders::NAMES[ $builder ] ) && ! in_array( $builder, array( 'elementor', 'divi' ), true ) ) {
+			return new WP_Error( 'gam_builder_content', 'This was made with ' . GAM_Builders::NAMES[ $builder ] . ', and a copy would be incomplete. Copy it in wp-admin.', array( 'status' => 409 ) );
+		}
+		$state = GAM_State::capture( 'post', $from->ID );
+		$meta  = GAM_Fields::for_copy( $from->ID );
+		foreach ( $state['meta'] as $key => $values ) {
+			if ( ! preg_match( '/^(?:_yoast_|rank_math_)/', $key ) ) {
+				$meta[ $key ] = $values;
+			}
+		}
+		$out = self::create( array_merge( $p, array( 'type' => $from->post_type ) ), $dry, array(
+			'fields' => array_intersect_key( $state['fields'], array_flip( array( 'post_content', 'post_excerpt', 'post_parent', 'menu_order' ) ) ),
+			'meta'   => $meta,
+			'terms'  => $state['terms'],
+		) );
+		if ( ! is_wp_error( $out ) ) {
+			$out['copied_from'] = $from->ID;
+		}
+		return $out;
+	}
+
+	/** @param array $base raw fields, meta (lists of values) and terms to start from, when copying */
+	public static function create( $p, $dry, $base = array() ) {
 		$type = isset( $p['type'] ) ? (string) $p['type'] : 'page';
 		if ( ! isset( self::types()[ $type ] ) ) {
 			return new WP_Error( 'gam_bad_type', 'Unknown content type. GET /types lists them.', array( 'status' => 400 ) );
@@ -381,7 +454,7 @@ class GAM_Content {
 		// A retried request must not create the same page twice.
 		global $wpdb;
 		$slug   = $new['fields']['post_name'] ?? '';
-		$parent = $new['fields']['post_parent'] ?? 0;
+		$parent = $new['fields']['post_parent'] ?? ( $base['fields']['post_parent'] ?? 0 );
 		if ( $slug ) {
 			$taken = $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_name = %s AND post_parent = %d AND post_status NOT IN ('trash','auto-draft','inherit') LIMIT 1", $type, $slug, $parent ) );
 			if ( $taken ) {
@@ -405,18 +478,44 @@ class GAM_Content {
 		}
 		$author = (int) GAM_Settings::get( 'author_id' );
 		$id     = self::save( array_merge(
-			array( 'post_content' => '' ),
+			array(
+				'post_content' => '',
+				'post_author'  => $author && user_can( $author, 'publish_posts' ) ? $author : get_current_user_id(),
+			),
+			$base['fields'] ?? array(),
 			$new['fields'],
 			array(
 				'post_type'   => $type,
-				'post_author' => $author && user_can( $author, 'publish_posts' ) ? $author : get_current_user_id(),
 				'meta_input'  => array_merge( $new['meta'], array( '_gam_created' => GAM_Auth::current_key_id() ) ),
 			)
 		) );
 		if ( is_wp_error( $id ) ) {
 			return $id;
 		}
-		$extras = self::apply_extras( $id, $new );
+		GAM_State::without_meta_filters( function () use ( $base, $new, $id ) {
+			foreach ( $base['meta'] ?? array() as $key => $values ) {
+				if ( ! isset( $new['meta'][ $key ] ) ) {
+					delete_post_meta( $id, $key );
+					foreach ( $values as $value ) {
+						add_post_meta( $id, $key, wp_slash( $value ) );
+					}
+				}
+			}
+		} );
+		foreach ( array( '_elementor_data', '_elementor_page_settings' ) as $key ) {
+			if ( isset( $base['meta'][ $key ] ) && get_post_meta( $id, $key, false ) !== $base['meta'][ $key ] ) {
+				$new['notes'][] = 'Another plugin left out part of the Elementor content of the copy. Compare it with the original.';
+			}
+		}
+		if ( isset( $base['meta']['_elementor_data'] ) ) {
+			GAM_Elementor::keep_last_editor( $id, $base['meta']['_elementor_data_last_editor'][0] ?? null );
+		}
+		$new['terms'] += $base['terms'] ?? array();
+		$extras        = self::apply_extras( $id, $new );
+		if ( $base ) {
+			GAM_Builders::clear_cache( $id );
+			GAM_Divi::clear_cache( $id );
+		}
 		$change = GAM_Changes::created( 'content.create', 'post', $id, $type . ' "' . $title . '" (' . $new['fields']['post_status'] . ')' );
 		if ( is_wp_error( $extras ) ) {
 			return $extras;

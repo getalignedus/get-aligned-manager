@@ -553,8 +553,8 @@ class GAM_Divi {
 			}
 			$old = '';
 		}
-		$locked = self::locked( $post->ID );
-		if ( $locked && ! $dry ) {
+		$locked = $dry ? null : GAM_Builders::locked( $post->ID );
+		if ( $locked ) {
 			return $locked;
 		}
 		$plan = self::plan( $p, $old );
@@ -588,14 +588,6 @@ class GAM_Divi {
 			'link'      => $link,
 			'change_id' => $change,
 		);
-	}
-
-	/** Someone with the page open in an editor would overwrite this change with their next save. */
-	private static function locked( $id ) {
-		require_once ABSPATH . 'wp-admin/includes/post.php';
-		$user = wp_check_post_lock( $id );
-		$user = $user ? get_userdata( $user ) : null;
-		return $user ? self::bad( 'gam_being_edited', $user->display_name . ' has this open in the editor, and their next save would undo this change. Try again when they have closed it.', 409 ) : null;
 	}
 
 	/** Mark a post as a Divi 5 layout, the way Divi does. */

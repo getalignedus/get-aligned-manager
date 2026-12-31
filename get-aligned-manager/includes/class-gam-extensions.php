@@ -223,7 +223,14 @@ class GAM_Extensions {
 		} elseif ( ! $result || true === $result && null === $upgrader->result ) {
 			$error = new WP_Error( 'gam_upgrade_failed', 'WordPress could not complete this.' );
 		}
-		return $error ? new WP_Error( 'gam_upgrade_failed', wp_strip_all_tags( implode( ' ', $error->get_error_messages() ) ), array( 'status' => 500 ) ) : null;
+		if ( ! $error ) {
+			return null;
+		}
+		$why = $error->get_error_messages();
+		if ( is_string( $error->get_error_data() ) ) {
+			$why[] = $error->get_error_data(); // "Download failed." alone does not help. The reason is in here.
+		}
+		return new WP_Error( 'gam_upgrade_failed', wp_strip_all_tags( implode( ' ', array_unique( $why ) ) ), array( 'status' => 500 ) );
 	}
 
 	public static function update_plugin( $p, $dry ) {

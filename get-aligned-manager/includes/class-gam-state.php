@@ -15,12 +15,13 @@ class GAM_State {
 		'_yoast_wpseo_title', '_yoast_wpseo_metadesc', '_yoast_wpseo_focuskw', '_yoast_wpseo_opengraph-image', '_yoast_wpseo_opengraph-image-id',
 		'rank_math_title', 'rank_math_description', 'rank_math_focus_keyword', 'rank_math_facebook_image', 'rank_math_facebook_image_id',
 		'_elementor_data', '_elementor_page_settings', '_elementor_edit_mode', '_elementor_template_type', '_elementor_version',
+		'_elementor_data_last_editor', // After _elementor_data, because Elementor changes it when that is saved.
 		'_et_pb_use_builder', '_et_pb_use_divi_5', '_et_pb_page_layout',
 		'_et_default', '_et_enabled', '_et_use_on', '_et_exclude_from',
 		'_et_header_layout_id', '_et_header_layout_enabled', '_et_body_layout_id', '_et_body_layout_enabled', '_et_footer_layout_id', '_et_footer_layout_enabled',
 	);
 
-	const POST_FIELDS = array( 'post_title', 'post_content', 'post_excerpt', 'post_name', 'post_status', 'post_parent', 'menu_order', 'post_date', 'post_date_gmt' );
+	const POST_FIELDS = array( 'post_title', 'post_content', 'post_excerpt', 'post_name', 'post_status', 'post_parent', 'menu_order', 'post_author', 'post_date', 'post_date_gmt' );
 
 	/**
 	 * @return array|null|WP_Error
@@ -57,6 +58,8 @@ class GAM_State {
 				return array( 'active' => is_plugin_active( $target ) );
 			case 'theme':
 				return array( 'stylesheet' => get_stylesheet() );
+			case 'post_fields':
+				return GAM_Fields::capture( $target );
 			case 'divi_template':
 				return GAM_Divi::capture_template( (int) $target );
 			case 'divi_design':
@@ -130,6 +133,8 @@ class GAM_State {
 				return GAM_Extensions::set_active( $target, ! empty( $state['active'] ), $change_id );
 			case 'theme':
 				return GAM_Extensions::switch_to( $state['stylesheet'], $change_id );
+			case 'post_fields':
+				return GAM_Fields::restore( $target, $state );
 			case 'divi_template':
 				return GAM_Divi::restore_template( (int) $target, $state );
 			case 'divi_design':
@@ -168,6 +173,31 @@ class GAM_State {
 		return $out;
 	}
 
+	/**
+	 * Save post meta without other plugins changing it on the way. During API requests, Elementor 4 takes
+	 * scripts, maps and forms out of the whole page, also the ones an administrator put there. What gets
+	 * here went through GAM_Builders::clean_strings(), which refuses new ones, or was there before.
+	 *
+	 * @param bool $exact also skip filters that block or replace a value. Only for putting back an old state.
+	 */
+	public static function without_meta_filters( $callback, $exact = false ) {
+		global $wp_filter;
+		$held = array();
+		foreach ( array_keys( $wp_filter ) as $hook ) {
+			if ( preg_match( '/^sanitize_post_meta__elementor_(?:data|page_settings)(?:_for_|$)/', $hook ) || ( $exact && in_array( $hook, array( 'add_post_metadata', 'update_post_metadata', 'delete_post_metadata' ), true ) ) ) {
+				$held[ $hook ] = $wp_filter[ $hook ];
+				unset( $wp_filter[ $hook ] );
+			}
+		}
+		try {
+			return call_user_func( $callback );
+		} finally {
+			foreach ( $held as $hook => $filters ) {
+				$wp_filter[ $hook ] = $filters; // phpcs:ignore WordPress.WP.GlobalVariablesOverride
+			}
+		}
+	}
+
 	private static function restore_post( $id, $state ) {
 		$post = get_post( $id );
 		if ( GAM_Content::is_front( $id ) && 'publish' !== ( $state['fields']['post_status'] ?? '' ) ) {
@@ -194,15 +224,18 @@ class GAM_State {
 			return new WP_Error( 'gam_undo_failed', 'Could not take it out of the trash.', array( 'status' => 500 ) );
 		}
 		// Meta first, so that SEO plugins and Elementor see it when the post is saved.
-		foreach ( self::META_KEYS as $key ) {
-			$want = $state['meta'][ $key ] ?? array();
-			if ( get_post_meta( $id, $key, false ) !== $want ) {
-				delete_post_meta( $id, $key );
-				foreach ( $want as $value ) {
-					add_post_meta( $id, $key, wp_slash( $value ) );
+		$put_meta = function () use ( $id, $state ) {
+			foreach ( self::META_KEYS as $key ) {
+				$want = $state['meta'][ $key ] ?? array();
+				if ( get_post_meta( $id, $key, false ) !== $want ) {
+					delete_post_meta( $id, $key );
+					foreach ( $want as $value ) {
+						add_post_meta( $id, $key, wp_slash( $value ) );
+					}
 				}
 			}
-		}
+		};
+		self::without_meta_filters( $put_meta, true );
 		foreach ( $state['terms'] as $tax => $ids ) {
 			if ( taxonomy_exists( $tax ) ) {
 				wp_set_object_terms( $id, array_map( 'intval', $ids ), $tax );
@@ -214,6 +247,19 @@ class GAM_State {
 		$r                   = GAM_Content::save( $fields );
 		if ( is_wp_error( $r ) ) {
 			return $r;
+		}
+		self::without_meta_filters( $put_meta, true ); // In case another plugin changed something while the post was saved.
+		clean_post_cache( $id );
+		if ( get_post( $id )->post_content !== $fields['post_content'] ) {
+			// A page builder's own filter got in between. This is the exact text that was there before.
+			global $wpdb;
+			$wpdb->update( $wpdb->posts, array( 'post_content' => $fields['post_content'] ), array( 'ID' => $id ) );
+			clean_post_cache( $id );
+		}
+		foreach ( self::META_KEYS as $key ) {
+			if ( get_post_meta( $id, $key, false ) !== ( $state['meta'][ $key ] ?? array() ) ) {
+				return new WP_Error( 'gam_undo_incomplete', 'Not everything could be put back: "' . $key . '" is different from before. Check this item, and use its revisions in wp-admin if needed.', array( 'status' => 500 ) );
+			}
 		}
 		GAM_Builders::clear_cache( $id );
 		if ( GAM_Divi::is_layout( $fields['post_content'] ) ) {

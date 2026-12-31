@@ -48,7 +48,7 @@ class GAM_REST_Full {
 			return $result;
 		}
 		$response = rest_ensure_response( $result );
-		if ( empty( $result['dry_run'] ) && preg_match( '/\.(create|install)$/', $name ) ) {
+		if ( empty( $result['dry_run'] ) && preg_match( '/\.(create|copy|install)$/', $name ) ) {
 			$response->set_status( 201 );
 		}
 		$response->header( 'Cache-Control', 'no-store' ); // Drafts and site details must not end up in a cache.

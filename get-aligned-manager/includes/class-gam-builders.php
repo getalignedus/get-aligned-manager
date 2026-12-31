@@ -122,6 +122,15 @@ class GAM_Builders {
 			return new WP_Error( 'gam_bad_elementor_data', 'The Elementor data stored for this page is damaged (not valid JSON).', array( 'status' => 500 ) );
 		}
 		$settings = get_post_meta( $post->ID, '_elementor_page_settings', true );
+		$objects  = json_decode( (string) wp_json_encode( $data ) );
+		$by       = GAM_Elementor::wanted( $p );
+		if ( $by || ! empty( $p['outline_only'] ) ) {
+			return array(
+				'id'           => $post->ID,
+				'title'        => $post->post_title,
+				'modified_gmt' => $post->post_modified_gmt,
+			) + ( $by ? array( 'matches' => GAM_Elementor::find( $objects, $by ) ) : array( 'outline' => GAM_Elementor::outline( $objects ) ) );
+		}
 		return array(
 			'id'               => $post->ID,
 			'title'            => $post->post_title,
@@ -157,8 +166,15 @@ class GAM_Builders {
 				array( 'status' => 409 )
 			);
 		}
-		if ( ! array_key_exists( 'data', $p ) && ! array_key_exists( 'page_settings', $p ) ) {
-			return new WP_Error( 'gam_missing_fields', 'Send data, page_settings, or both.', array( 'status' => 400 ) );
+		if ( ! isset( $p['edits'] ) && ! array_key_exists( 'data', $p ) && ! array_key_exists( 'page_settings', $p ) ) {
+			return new WP_Error( 'gam_missing_fields', 'Send edits, data or page_settings.', array( 'status' => 400 ) );
+		}
+		if ( isset( $p['edits'] ) && array_key_exists( 'data', $p ) ) {
+			return new WP_Error( 'gam_bad_edit', 'Send edits or data, not both.', array( 'status' => 400 ) );
+		}
+		$locked = $dry ? null : self::locked( $post->ID );
+		if ( $locked ) {
+			return $locked;
 		}
 
 		$old_raw  = get_post_meta( $post->ID, '_elementor_data', true );
@@ -166,8 +182,25 @@ class GAM_Builders {
 		$old_set  = get_post_meta( $post->ID, '_elementor_page_settings', true );
 		$context  = self::context( array( $old, $old_set ) );
 
-		$meta  = array();
-		$count = 0;
+		$meta    = array();
+		$count   = 0;
+		$changed = null;
+		$notes   = array();
+		if ( isset( $p['edits'] ) ) {
+			$root    = (object) array( 'elements' => is_array( $old ) ? ( is_string( $old_raw ) ? json_decode( $old_raw ) : json_decode( wp_json_encode( $old ) ) ) : array() );
+			$changed = GAM_Elementor::edit( $root, $p['edits'] );
+			$data    = is_wp_error( $changed ) ? $changed : self::clean_strings( $root->elements, $context, 'data' );
+			$notes   = is_wp_error( $data ) ? $data : GAM_Elementor::validate( $old, $data );
+			if ( is_wp_error( $notes ) ) {
+				return $notes;
+			}
+			$json = self::encode_like( $data, $old_raw );
+			if ( strlen( $json ) > self::MAX_BYTES ) {
+				return new WP_Error( 'gam_too_large', 'The Elementor data is too large.', array( 'status' => 413 ) );
+			}
+			$count                   = count( $changed );
+			$meta['_elementor_data'] = $json;
+		}
 		if ( array_key_exists( 'data', $p ) ) {
 			$data = $p['data'];
 			if ( is_string( $data ) ) {
@@ -185,6 +218,10 @@ class GAM_Builders {
 			$data  = self::clean_strings( $data, $context, 'data' );
 			if ( is_wp_error( $data ) ) {
 				return $data;
+			}
+			$notes = GAM_Elementor::validate( $old, $data );
+			if ( is_wp_error( $notes ) ) {
+				return $notes;
 			}
 			$json = wp_json_encode( $data );
 			if ( false === $json || strlen( $json ) > self::MAX_BYTES ) {
@@ -206,8 +243,11 @@ class GAM_Builders {
 		$plan = array(
 			'id'       => $post->ID,
 			'elements' => $count,
-			'notes'    => $context['normalized'] ? array( $context['normalized'] . ' text value(s) were stored in WordPress\'s own spelling of the same markup.' ) : array(),
+			'notes'    => $context['normalized'] ? array_merge( $notes, array( $context['normalized'] . ' text value(s) were stored in WordPress\'s own spelling of the same markup.' ) ) : $notes,
 		);
+		if ( null !== $changed ) {
+			$plan['changed'] = $changed;
+		}
 		if ( $dry ) {
 			return $plan;
 		}
@@ -223,8 +263,14 @@ class GAM_Builders {
 			}
 		}
 		$meta['_elementor_version'] = ELEMENTOR_VERSION;
-		foreach ( $meta as $key => $value ) {
-			update_post_meta( $post->ID, $key, wp_slash( $value ) );
+		$editor = GAM_Elementor::last_editor( $post->ID );
+		GAM_State::without_meta_filters( function () use ( $post, $meta ) {
+			foreach ( $meta as $key => $value ) {
+				update_post_meta( $post->ID, $key, wp_slash( $value ) );
+			}
+		} );
+		if ( $old || null !== $editor ) {
+			GAM_Elementor::keep_last_editor( $post->ID, $editor );
 		}
 		if ( isset( $meta['_elementor_data'] ) && get_post_meta( $post->ID, '_elementor_data', true ) !== $meta['_elementor_data'] ) {
 			$back = GAM_State::restore( 'post', $post->ID, json_decode( GAM_Changes::get( $change )['before_state'], true ) );
@@ -238,6 +284,24 @@ class GAM_Builders {
 		$plan['change_id'] = $change;
 		$plan['link']      = get_permalink( $post->ID );
 		return $plan;
+	}
+
+	/** Encode in the same style as the current data, so that untouched elements stay the same to the letter. */
+	private static function encode_like( $data, $raw ) {
+		foreach ( array( 0, JSON_PRESERVE_ZERO_FRACTION, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) as $flags ) {
+			if ( is_string( $raw ) && wp_json_encode( json_decode( $raw ), $flags ) === $raw ) {
+				return wp_json_encode( $data, $flags );
+			}
+		}
+		return wp_json_encode( $data );
+	}
+
+	/** Someone with the page open in an editor would overwrite this change with their next save. */
+	public static function locked( $id ) {
+		require_once ABSPATH . 'wp-admin/includes/post.php';
+		$user = wp_check_post_lock( $id );
+		$user = $user ? get_userdata( $user ) : null;
+		return $user ? new WP_Error( 'gam_being_edited', $user->display_name . ' has this open in the editor, and their next save would undo this change. Try again when they have closed it.', array( 'status' => 409 ) ) : null;
 	}
 
 	/** What clean_strings() needs to know about the text that is already there. */
@@ -267,7 +331,7 @@ class GAM_Builders {
 	 * Check the shape Elementor expects: a list of elements, each with a unique id, a type,
 	 * settings and child elements. Extra keys are left alone.
 	 */
-	private static function check_elements( $list, $path, $depth, &$ids ) {
+	public static function check_elements( $list, $path, $depth, &$ids ) {
 		$bad = function ( $why, $at ) {
 			return new WP_Error( 'gam_bad_elementor_data', $at . ': ' . $why, array( 'status' => 400 ) );
 		};
@@ -325,6 +389,17 @@ class GAM_Builders {
 				if ( 'name' === $k && is_string( $v ) && array_key_exists( 'value', $value ) && preg_match( '/^\s*(?:on[a-z]+|srcdoc)\s*$/i', $v ) && ! isset( $context['known'][ $v ] ) && ! GAM_Settings::get( 'allow_scripts' ) ) {
 					return new WP_Error( 'gam_unsafe_html', $path . ': the attribute "' . $v . '" is not allowed.', array( 'status' => 422 ) );
 				}
+				// Elementor 4 keeps extra HTML attributes as typed key and value, and custom CSS packed as base64.
+				if ( 'key' === $k && array_key_exists( 'value', $value ) && ! GAM_Settings::get( 'allow_scripts' ) ) {
+					$name = (array) $v;
+					$name = is_string( $v ) ? $v : ( $name['value'] ?? '' );
+					if ( is_string( $name ) && preg_match( '/^\s*(?:on[a-z]+|srcdoc)\s*$/i', $name ) && ! isset( $context['known'][ $name ] ) ) {
+						return new WP_Error( 'gam_unsafe_html', $path . ': the attribute "' . $name . '" is not allowed.', array( 'status' => 422 ) );
+					}
+				}
+				if ( 'raw' === $k && is_string( $v ) && ! isset( $context['known'][ $v ] ) && ! GAM_Settings::get( 'allow_scripts' ) && false !== strpos( (string) base64_decode( $v ), '<' ) ) { // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+					return new WP_Error( 'gam_unsafe_html', $path . ': custom CSS must not contain HTML.', array( 'status' => 422 ) );
+				}
 				$v = self::clean_strings( $v, $context, $path . '.' . $k );
 				if ( is_wp_error( $v ) ) {
 					return $v;
@@ -372,6 +447,7 @@ class GAM_Builders {
 		try {
 			// Clears the generated files of the whole site: headers, footers and shared parts can be used anywhere.
 			\Elementor\Plugin::$instance->files_manager->clear_cache();
+			GAM_Elementor::announce( $post_id );
 		} catch ( \Throwable $e ) {
 			GAM_Log::add( 'elementor.cache', 'error', $e->getMessage(), $post_id );
 		}
