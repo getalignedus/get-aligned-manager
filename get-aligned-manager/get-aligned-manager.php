@@ -41,6 +41,8 @@ require_once GAM_DIR . 'includes/class-gam-content.php';
 require_once GAM_DIR . 'includes/class-gam-builders.php';
 require_once GAM_DIR . 'includes/class-gam-elementor.php';
 require_once GAM_DIR . 'includes/class-gam-divi.php';
+require_once GAM_DIR . 'includes/class-gam-layouts.php';
+require_once GAM_DIR . 'includes/class-gam-shortcodes.php';
 require_once GAM_DIR . 'includes/class-gam-fields.php';
 require_once GAM_DIR . 'includes/class-gam-structure.php';
 require_once GAM_DIR . 'includes/class-gam-design.php';

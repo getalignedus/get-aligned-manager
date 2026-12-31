@@ -16,8 +16,9 @@ Keys made before version 1.1.0 are blog keys and stay blog keys. An update never
 | Create blog posts, upload images, purge the cache | Yes | Yes |
 | Change posts and images | Only ones the API created | Any |
 | Pages and other content types: create, edit, schedule, trash, restore | No | Yes |
-| Elementor and Divi 5 pages | No | Yes. See [Page builders](#page-builders). Pages made with other builders are recognised and protected |
-| Divi Theme Builder, global colors, variables, fonts and presets | No | Yes (Divi 5) |
+| Elementor, Divi, WPBakery and Avada pages | No | Yes. See [Page builders](#page-builders). Pages made with other builders are recognised and protected |
+| Divi Theme Builder | No | Yes |
+| Divi global colors, variables, fonts and presets | No | Yes (Divi 5) |
 | Menus, categories and tags | Assign categories and tags to its own posts | Create and edit |
 | CSS, global styles, block templates | No | Yes |
 | Files of a **child** theme | No | CSS and templates; PHP and JavaScript each need an extra switch |
@@ -183,6 +184,8 @@ All of these answer **403** to a blog key, and to every key while **Allow full s
 | `PATCH /content/{id}/elementor` | Change single elements with `edits`, or replace `data` or `page_settings`. `convert: true` turns a normal page into an Elementor page |
 | `GET /content/{id}/divi` | Divi 5 layout: an outline with the path of every block, and the block markup. `path=0.1.0` for one block, `outline_only=1` |
 | `PATCH /content/{id}/divi` | Change a Divi 5 layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page |
+| `GET /content/{id}/layout` | Layout of a page made with Divi 4, WPBakery or Avada: an outline with paths, and the content. `path=0.1.0` for one element, `text=` to search, `outline_only=1` |
+| `PATCH /content/{id}/layout` | Change such a layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page |
 | `GET /divi/modules` | The Divi modules on this site |
 | `GET /divi/design`, `PATCH /divi/design` | Divi `colors`, `variables`, `theme_colors`, `theme_fonts`, `presets`. `full=1` shows presets with all their settings |
 | `GET /divi/templates`, `POST /divi/templates`, `PATCH /divi/templates/{id}` | Theme Builder templates: `title`, `default`, `enabled`, `use_on`, `exclude_from`, `header`, `body`, `footer` |
@@ -224,7 +227,10 @@ Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, 
 |---|---|---|
 | Elementor | Read and write, one element at a time or the whole page | With the real builder (free version, 3.35, 4.4.5 and 4.4.6) |
 | Divi 5 | Read and write | **With sample data only.** Divi is paid software, so the tests use a stand-in built from Elegant Themes' documentation. Try it on a staging site first |
-| Divi 4 and all others | Recognised and protected; the title, SEO and other fields can be changed | Read-only |
+| Divi 4, Theme Builder included | Read and write | **With sample data only** |
+| WPBakery | Read and write, except grids, which only WPBakery itself can change | **With sample data only** |
+| Avada | Read and write, except square brackets in settings | **With sample data only** |
+| All others | Recognised and protected; the title, SEO and other fields can be changed | Read-only |
 
 A normal content edit never overwrites a builder page.
 
@@ -263,6 +269,24 @@ A normal content edit never overwrites a builder page.
 - In `/divi/design`, `null` hides a color or variable from the editor; pages that use it keep working. Each part of the design is a separate change to undo (`change_ids`).
 - An edit is refused while someone has the page open in the editor, because their next save would undo it.
 
+**Divi 4, WPBakery and Avada.** These keep a page as shortcodes. An edit names an element by its path, and may name its `type` as a safety check:
+
+```json
+{ "edits": [
+  { "op": "set", "path": "0.0.0.2", "type": "et_pb_button", "settings": { "button_text": "Book now" } },
+  { "op": "set", "path": "0.0.0.1", "content": "<p>New text</p>" },
+  { "op": "replace_text", "path": "0.0.0.0", "find": "2025", "with": "2026" },
+  { "op": "insert", "parent": "0.0.0", "index": 0, "data": "[et_pb_text]<p>First</p>[/et_pb_text]" },
+  { "op": "copy", "path": "0.0.0.2" },
+  { "op": "move", "path": "0.0.0.4", "index": 1 },
+  { "op": "remove", "path": "0.0.0.3" }
+] }
+```
+
+- Send settings and text as plain text. The plugin packs them the way the builder does.
+- A shared (global) Divi item can't be changed on one page. The error names the library item to edit instead.
+- Undo also brings back what the builder keeps outside the layout, such as WPBakery's design options.
+
 ### Errors
 
 Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. Common ones:
@@ -280,7 +304,7 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 | 409 | `gam_text_not_found` / `gam_not_unique` | The text or element isn't there, or there is more than one |
 | 500 | `gam_undo_incomplete` | Not everything could be put back. **Check that item** |
 | 409 | `gam_being_edited` | Someone has this page open in the editor |
-| 422 | `gam_bad_layout` | Divi doesn't allow this structure, such as a module directly in a section |
+| 422 | `gam_bad_layout` | The page builder doesn't allow this structure, such as a module directly in a section |
 | 409 | `gam_changed_since` / `gam_modified` | Someone changed this in the meantime |
 | 409 | `gam_cannot_verify` | The site can't load its own pages, so a risky change was refused |
 | 422 | `gam_unsafe_html` | Scripts or other unsafe markup; nothing was saved |
@@ -305,6 +329,7 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (PHP 8.3 and 7.4, MariaDB):
 
 - the 52 original checks for blog keys;
+- 62 checks for Divi 4, WPBakery and Avada, **with sample data and stand-ins**;
 - 58 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
 - 45 checks on a site with real plugins (Elementor 4.4.5 and 4.4.6, ElementsKit Lite, Advanced Custom Fields, Custom Post Type UI, Yoast SEO 29.1, Redirection and OceanWP with a child theme), on WordPress 7.2;
 - 360 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;

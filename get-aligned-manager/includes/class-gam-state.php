@@ -17,6 +17,7 @@ class GAM_State {
 		'_elementor_data', '_elementor_page_settings', '_elementor_edit_mode', '_elementor_template_type', '_elementor_version',
 		'_elementor_data_last_editor', // After _elementor_data, because Elementor changes it when that is saved.
 		'_et_pb_use_builder', '_et_pb_use_divi_5', '_et_pb_page_layout',
+		'_wpb_vc_js_status', '_wpb_shortcodes_custom_css', '_wpb_shortcodes_default_css', 'fusion_builder_status',
 		'_et_default', '_et_enabled', '_et_use_on', '_et_exclude_from',
 		'_et_header_layout_id', '_et_header_layout_enabled', '_et_body_layout_id', '_et_body_layout_enabled', '_et_footer_layout_id', '_et_footer_layout_enabled',
 	);
@@ -86,6 +87,8 @@ class GAM_State {
 		}
 		if ( 'post' === $kind && GAM_Divi::is_layout( (string) ( $state['fields']['post_content'] ?? '' ) ) ) {
 			$state['fields']['post_content'] = GAM_Divi::strings( $state['fields']['post_content'] );
+		} elseif ( 'post' === $kind && isset( $state['fields']['post_content'] ) ) {
+			$state['fields']['post_content'] = GAM_Shortcodes::texts( $state['fields']['post_content'] );
 		}
 		if ( 'post' === $kind && isset( $state['meta']['_elementor_data'] ) ) {
 			foreach ( $state['meta']['_elementor_data'] as $i => $json ) {
@@ -264,6 +267,8 @@ class GAM_State {
 		GAM_Builders::clear_cache( $id );
 		if ( GAM_Divi::is_layout( $fields['post_content'] ) ) {
 			GAM_Divi::clear_cache( $id );
+		} else {
+			GAM_Layouts::refresh( $id );
 		}
 		return true;
 	}

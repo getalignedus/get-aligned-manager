@@ -5,6 +5,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Divi 5: page layouts, the Theme Builder, and global colours, variables, fonts and presets.
+ * The Theme Builder part also serves Divi 4, whose layouts themselves are handled by GAM_Shortcodes.
  *
  * Divi 5 keeps a layout as block comments in post_content (wp:divi/section > row > column > modules)
  * with each module's settings as JSON. Blocks that are not edited are written back byte for byte.
@@ -28,6 +29,15 @@ class GAM_Divi {
 
 	public static function version() {
 		return defined( 'ET_BUILDER_PRODUCT_VERSION' ) ? ET_BUILDER_PRODUCT_VERSION : ( defined( 'ET_BUILDER_VERSION' ) ? ET_BUILDER_VERSION : '' );
+	}
+
+	/** Divi 4, whose layouts are shortcodes. Its Theme Builder is stored the same way as in Divi 5. */
+	public static function classic() {
+		return defined( 'ET_BUILDER_VERSION' ) && ! self::active();
+	}
+
+	private static function need_theme_builder() {
+		return self::active() || self::classic() ? null : new WP_Error( 'gam_no_divi', 'Divi is not active on this site.', array( 'status' => 409 ) );
 	}
 
 	private static function need_divi() {
@@ -257,7 +267,7 @@ class GAM_Divi {
 	/* ------------------------------------------------------------------ */
 
 	/** Pages and other content, and the layouts of the Theme Builder and the Divi Library. */
-	private static function find( $id ) {
+	public static function find( $id ) {
 		$post = get_post( (int) $id );
 		if ( ! $post || ! in_array( $post->post_type, self::LAYOUTS, true ) ) {
 			$post = GAM_Content::find( $id );
@@ -590,10 +600,12 @@ class GAM_Divi {
 		);
 	}
 
-	/** Mark a post as a Divi 5 layout, the way Divi does. */
+	/** Mark a post as a Divi layout, the way Divi does. */
 	private static function flag( $id, $type ) {
 		update_post_meta( $id, '_et_pb_use_builder', 'on' );
-		update_post_meta( $id, '_et_pb_use_divi_5', 'on' );
+		if ( self::active() ) {
+			update_post_meta( $id, '_et_pb_use_divi_5', 'on' );
+		}
 		if ( 'page' === $type && '' === (string) get_post_meta( $id, '_et_pb_page_layout', true ) ) {
 			update_post_meta( $id, '_et_pb_page_layout', 'et_full_width_page' );
 		}
@@ -610,7 +622,7 @@ class GAM_Divi {
 		}
 		clean_post_cache( $id );
 		$stored = get_post( $id )->post_content;
-		if ( $stored !== $content && self::strings( $stored ) !== self::strings( $content ) ) {
+		if ( $stored !== $content && ( self::classic() ? GAM_Shortcodes::texts( $stored ) !== GAM_Shortcodes::texts( $content ) : self::strings( $stored ) !== self::strings( $content ) ) ) {
 			return self::bad( 'gam_save_failed', 'Divi or another plugin changed the layout while it was being saved, so the page was put back as it was. Scripts, embeds or unusual HTML in the layout are the usual cause.', 422 );
 		}
 		self::clear_cache( $id );
@@ -619,7 +631,7 @@ class GAM_Divi {
 
 	/** Make Divi rebuild its CSS: for one page, or for the whole site when a shared layout or global data changed. */
 	public static function clear_cache( $id = 0 ) {
-		if ( ! self::active() ) {
+		if ( self::need_theme_builder() ) {
 			return;
 		}
 		if ( $id ) {
@@ -718,8 +730,17 @@ class GAM_Divi {
 	}
 
 	public static function templates() {
-		$error = self::need_divi();
+		$error = self::need_theme_builder();
 		return $error ? $error : array( 'items' => array_map( array( __CLASS__, 'format_template' ), self::template_ids() ) );
+	}
+
+	/** The same as plan(), for a new Divi 4 layout. */
+	private static function classic_plan( $content ) {
+		$plan = GAM_Layouts::plan( 'divi', array( 'content' => $content ), GAM_Shortcodes::blank( 'divi' ) );
+		return is_wp_error( $plan ) ? $plan : array(
+			'content' => GAM_Shortcodes::whole( $plan['root'] ),
+			'notes'   => $plan['notes'],
+		);
 	}
 
 	/** @return array|WP_Error meta to write and layouts to create */
@@ -783,9 +804,9 @@ class GAM_Divi {
 			$current = $id ? (int) get_post_meta( $id, "_et_{$area}_layout_id", true ) : 0;
 			if ( isset( $ask['content'] ) ) {
 				if ( $current && empty( $ask['separate'] ) ) {
-					return self::bad( 'gam_layout_exists', 'This template already has a ' . $area . '. Edit it with /content/' . $current . '/divi, or send separate: true to give this template its own new one.', 409 );
+					return self::bad( 'gam_layout_exists', 'This template already has a ' . $area . '. Edit it with /content/' . $current . ( self::classic() ? '/layout' : '/divi' ) . ', or send separate: true to give this template its own new one.', 409 );
 				}
-				$plan = self::plan( array( 'content' => $ask['content'] ), '' );
+				$plan = self::classic() ? self::classic_plan( $ask['content'] ) : self::plan( array( 'content' => $ask['content'] ), '' );
 				if ( is_wp_error( $plan ) ) {
 					return new WP_Error( $plan->get_error_code(), $area . ': ' . $plan->get_error_message(), $plan->get_error_data() );
 				}
@@ -828,7 +849,7 @@ class GAM_Divi {
 	}
 
 	private static function save_template( $p, $id, $dry ) {
-		$error = self::need_divi();
+		$error = self::need_theme_builder();
 		if ( $error ) {
 			return $error;
 		}
@@ -935,7 +956,7 @@ class GAM_Divi {
 
 	public static function trash_template( $p, $dry ) {
 		$id = (int) $p['id'];
-		if ( ! self::active() || ! in_array( $id, self::template_ids(), true ) ) {
+		if ( self::need_theme_builder() || ! in_array( $id, self::template_ids(), true ) ) {
 			return self::bad( 'gam_not_found', 'There is no such template.', 404 );
 		}
 		if ( $dry ) {

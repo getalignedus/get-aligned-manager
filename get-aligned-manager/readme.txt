@@ -26,6 +26,7 @@ See README.md for setup and the API reference.
 * New: key levels. Existing keys stay blog keys, with exactly the same access as before.
 * New: full access keys for managing the whole site. They have to be created by an administrator, and switched on per site under "Allow full site access" (off by default).
 * New: full access keys can edit Elementor pages, and Divi 5 pages, Theme Builder templates and global colors, variables, fonts and presets. Divi support has been tested with sample data only.
+* New: full access keys can edit pages made with Divi 4 (Theme Builder included), WPBakery and Avada. Tested with sample data only.
 * New: change single Elementor elements, copy an item, edit custom fields (Advanced Custom Fields included), choose the author, and replace a piece of text without touching the rest.
 * New: undo for changes by full access keys, on the settings page and through the API.
 * New: after plugin, theme and file changes the site is checked, and the change is rolled back if the site stopped loading.

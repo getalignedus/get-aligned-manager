@@ -47,8 +47,9 @@ class GAM_Builders {
 				'id'       => $id,
 				'name'     => self::NAMES[ $id ],
 				'version'  => (string) $version,
-				'editable' => 'elementor' === $id || ( 'divi' === $id && GAM_Divi::active() ), // Content of the others can only be edited in the builder itself.
-				'tested'   => 'elementor' === $id ? 'with the real builder' : ( 'divi' === $id && GAM_Divi::active() ? 'with sample data only' : 'read-only' ),
+				'editable' => 'elementor' === $id || ( 'divi' === $id && GAM_Divi::active() ) || GAM_Layouts::editable( $id ), // Content of the others can only be edited in the builder itself.
+				'tested'   => 'elementor' === $id ? 'with the real builder' : ( ( 'divi' === $id && GAM_Divi::active() ) || GAM_Layouts::editable( $id ) ? 'with sample data only' : 'read-only' ),
+				'route'    => 'elementor' === $id ? '/content/{id}/elementor' : ( 'divi' === $id && GAM_Divi::active() ? '/content/{id}/divi' : ( GAM_Layouts::editable( $id ) ? '/content/{id}/layout' : null ) ),
 			);
 		}
 		return $out;

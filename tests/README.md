@@ -17,6 +17,7 @@ Options: `make-site.sh WORK_DIR [PORT] [WORDPRESS_VERSION] [PLUGIN_FOLDER]`. Set
 | `test_full_content.py` | 154: pages, Elementor data, media, terms, menus, CSS, settings, block themes, undo | default |
 | `test_full_extensions.py` | 98: plugins, themes, theme files, path tricks, rollback | default |
 | `test_divi.py` | 58: Divi 5 pages, Theme Builder and global design, with a stand-in for Divi | default |
+| `test_layouts.py` | 62: Divi 4, WPBakery and Avada pages, with stand-ins | default |
 | `test_upgrade.py` | 19: update from an older release by WordPress's background updater | made with the old plugin |
 | `test_core.py FOLDER` | 5: a real minor WordPress update | an older WordPress, e.g. 7.1.4 |
 | `test_elementor.py` | 11: real Elementor 3 | Elementor installed and active |
@@ -43,3 +44,5 @@ mkdir -p ~/gam-old && git archive v1.0.1 get-aligned-manager | tar -x -C ~/gam-o
 `fixtures/gam-test-divi.php` stands in for Divi 5, which is paid software. It uses the names and storage format from Elegant Themes' documentation, but it can't prove that real Divi agrees. `test_divi.py` installs it on its own site.
 
 PHP 7.4's built-in web server sometimes leaves requests waiting until they time out, which makes the extensions suite fail. Put the site behind a real web server (for example lighttpd with php-cgi) to test PHP 7.4.
+
+`fixtures/gam-test-builders.php` does the same for WPBakery and Avada, and `gam-test-divi.php` also plays Divi 4.

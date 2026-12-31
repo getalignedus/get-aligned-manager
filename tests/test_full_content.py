@@ -154,7 +154,7 @@ check("Elementor writes refused while Elementor is not active", s == 409 and cod
 fake = os.path.join(CONTENT, "mu-plugins", "fake-elementor.php")
 open(fake, "w").write("<?php define('ELEMENTOR_VERSION', '9.9.9');")
 s, r = call("GET", "/status")
-check("/status reports Elementor as editable", r["page_builders"] == [{"id": "elementor", "name": "Elementor", "version": "9.9.9", "editable": True, "tested": "with the real builder"}], r)
+check("/status reports Elementor as editable", r["page_builders"] == [{"id": "elementor", "name": "Elementor", "version": "9.9.9", "editable": True, "tested": "with the real builder", "route": "/content/{id}/elementor"}], r)
 data = [{"id": "a1b2c3d", "elType": "container", "isInner": False, "settings": {"flex": "row"}, "elements": [
     {"id": "e1", "elType": "widget", "widgetType": "heading", "settings": {"title": 'Say "hi" \\ & ünï <b>bold</b>', "link": {"url": "https://x.example/?a=1&b=2"}}, "elements": []},
     {"id": "e2", "elType": "widget", "widgetType": "addon-we-do-not-know", "settings": {"html": "<p>ok</p>", "n": 1.5, "on": True, "none": None}, "elements": [], "x_extra": {"keep": [1, 2]}}]}]

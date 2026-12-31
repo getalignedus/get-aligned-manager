@@ -190,6 +190,9 @@ class GAM_Content {
 		if ( isset( $p['content'] ) && ( ! $post || ! GAM_Divi::is_layout( $post->post_content ) ) && GAM_Divi::is_layout( (string) $p['content'] ) ) {
 			return $fail( 'gam_builder_content', 'This is a Divi layout. ' . ( $id ? 'Send it to /content/' . $id . '/divi with convert: true.' : 'Create the page without content first, then send the layout to /content/{id}/divi.' ), 409 );
 		}
+		if ( isset( $p['content'] ) && ! $post && preg_match( '/\[(?:et_pb_section|vc_row|vc_section|fusion_builder_container)[\s\]]/', (string) $p['content'] ) ) {
+			return $fail( 'gam_builder_content', 'This is a page builder layout. Create the page without content first, then send the layout to /content/{id}/layout.', 409 );
+		}
 		if ( isset( $p['replace'] ) ) {
 			// Change a few words or a link inside the content, and leave the rest of it alone.
 			if ( ! $post || isset( $p['content'] ) || ! is_array( $p['replace'] ) || ! $p['replace'] ) {
@@ -226,6 +229,9 @@ class GAM_Content {
 			if ( is_wp_error( $checked ) ) {
 				return $checked;
 			}
+			if ( GAM_Shortcodes::family( (string) $p[ $f ] ) && GAM_Builders::adds_code( GAM_Shortcodes::texts( (string) $p[ $f ] ), $post ? GAM_Shortcodes::texts( $post->$column ) : array() ) ) {
+				return $fail( 'gam_unsafe_html', $f . ': a page builder element in this text holds packed code that WordPress does not consider safe.', 422 );
+			}
 			$fields[ $column ] = $checked['html'];
 			if ( $checked['normalized'] ) {
 				$notes[] = $f . ': stored in WordPress\'s own spelling of the same markup.';
@@ -238,7 +244,7 @@ class GAM_Content {
 					'gam_builder_content',
 					'elementor' === $builder
 						? 'This page is made with Elementor, which does not show the normal content. Use /content/' . $id . '/elementor instead.'
-						: ( GAM_Divi::is_layout( $post->post_content ) ? 'This page is made with Divi. Use /content/' . $id . '/divi instead.' : 'This page is made with ' . GAM_Builders::NAMES[ $builder ] . '. Its content can only be edited in ' . GAM_Builders::NAMES[ $builder ] . ' itself; changing it here could break the page. Title, SEO and other fields can be changed.' ),
+						: ( GAM_Divi::is_layout( $post->post_content ) ? 'This page is made with Divi. Use /content/' . $id . '/divi instead.' : 'This page is made with ' . GAM_Builders::NAMES[ $builder ] . '. ' . ( GAM_Layouts::editable( $builder ) ? 'Use /content/' . $id . '/layout instead.' : 'Its content can only be edited in ' . GAM_Builders::NAMES[ $builder ] . ' itself; changing it here could break the page. Title, SEO and other fields can be changed.' ) ),
 					409
 				);
 			}
@@ -415,7 +421,7 @@ class GAM_Content {
 			return new WP_Error( 'gam_bad_field', 'Copy first, then change the content of the copy.', array( 'status' => 400 ) );
 		}
 		$builder = GAM_Builders::of( $from );
-		if ( isset( GAM_Builders::NAMES[ $builder ] ) && ! in_array( $builder, array( 'elementor', 'divi' ), true ) ) {
+		if ( isset( GAM_Builders::NAMES[ $builder ] ) && ! isset( GAM_Layouts::FORMATS[ $builder ] ) && 'elementor' !== $builder ) {
 			return new WP_Error( 'gam_builder_content', 'This was made with ' . GAM_Builders::NAMES[ $builder ] . ', and a copy would be incomplete. Copy it in wp-admin.', array( 'status' => 409 ) );
 		}
 		$state = GAM_State::capture( 'post', $from->ID );
@@ -515,6 +521,7 @@ class GAM_Content {
 		if ( $base ) {
 			GAM_Builders::clear_cache( $id );
 			GAM_Divi::clear_cache( $id );
+			GAM_Layouts::refresh( $id );
 		}
 		$change = GAM_Changes::created( 'content.create', 'post', $id, $type . ' "' . $title . '" (' . $new['fields']['post_status'] . ')' );
 		if ( is_wp_error( $extras ) ) {

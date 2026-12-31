@@ -231,7 +231,7 @@ check("Undo of creating a template takes it out", s == 200 and [i["id"] for i in
 
 section("Without Divi 5")
 wp('update_option("gam_test_divi4", 1);')
-check("Writing is refused when Divi 5 is not active", all(code(call(m, p, x)[1]) == "gam_no_divi" for m, p, x in [("PATCH", D, {"content": original}), ("PATCH", "/divi/design", change), ("POST", "/divi/templates", {"title": "x", "default": True})]) and raw(pid) == original)
+check("Writing is refused when Divi 5 is not active", all(code(call(m, p, x)[1]) == "gam_no_divi" for m, p, x in [("PATCH", D, {"content": original}), ("PATCH", "/divi/design", change)]) and raw(pid) == original)
 s, r = call("GET", D)
 check("... reading still works", s == 200 and r["divi"] is False, r)
 finish()
