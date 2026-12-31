@@ -1,0 +1,188 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Reads and puts back the state of each kind of thing a full key can change.
+ * States are plain arrays that survive JSON. null means "did not exist".
+ */
+class GAM_State {
+
+	// Post meta this plugin writes. Nothing else about a post's meta is saved or put back.
+	const META_KEYS = array(
+		'_thumbnail_id', '_wp_page_template', '_wp_attachment_image_alt',
+		'_yoast_wpseo_title', '_yoast_wpseo_metadesc', '_yoast_wpseo_focuskw', '_yoast_wpseo_opengraph-image', '_yoast_wpseo_opengraph-image-id',
+		'rank_math_title', 'rank_math_description', 'rank_math_focus_keyword', 'rank_math_facebook_image', 'rank_math_facebook_image_id',
+		'_elementor_data', '_elementor_page_settings', '_elementor_edit_mode', '_elementor_template_type', '_elementor_version',
+	);
+
+	const POST_FIELDS = array( 'post_title', 'post_content', 'post_excerpt', 'post_name', 'post_status', 'post_parent', 'menu_order', 'post_date', 'post_date_gmt' );
+
+	/**
+	 * @return array|null|WP_Error
+	 */
+	public static function capture( $kind, $target ) {
+		switch ( $kind ) {
+			case 'post':
+				return self::capture_post( (int) $target );
+			case 'term':
+				$term = get_term( (int) $target );
+				return $term instanceof WP_Term ? array(
+					'taxonomy'    => $term->taxonomy,
+					'name'        => $term->name,
+					'slug'        => $term->slug,
+					'description' => $term->description,
+					'parent'      => (int) $term->parent,
+				) : null;
+			case 'menu':
+				return GAM_Structure::capture_menu( (int) $target );
+			case 'custom_css':
+				return array( 'css' => (string) wp_get_custom_css( $target ) );
+			case 'settings':
+				$out = array();
+				foreach ( explode( ',', $target ) as $option ) {
+					if ( in_array( $option, GAM_Site::OPTIONS, true ) ) {
+						$out[ $option ] = get_option( $option );
+					}
+				}
+				return $out;
+			case 'theme_file':
+				return GAM_Theme_Files::capture( $target );
+			case 'plugin':
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
+				return array( 'active' => is_plugin_active( $target ) );
+			case 'theme':
+				return array( 'stylesheet' => get_stylesheet() );
+		}
+		return new WP_Error( 'gam_bad_state', 'Unknown kind of change.', array( 'status' => 500 ) );
+	}
+
+	public static function hash( $kind, $target ) {
+		$state = self::capture( $kind, $target );
+		if ( 'menu' === $kind && is_array( $state ) ) {
+			$state = GAM_Structure::without_ids( $state );
+		}
+		if ( 'post' === $kind && is_array( $state ) && in_array( $state['fields']['post_status'], array( 'draft', 'pending' ), true ) ) {
+			unset( $state['fields']['post_date'], $state['fields']['post_date_gmt'] ); // Moves by itself until published.
+		}
+		return md5( (string) wp_json_encode( $state ) );
+	}
+
+	/**
+	 * Site rules that also apply to undoing.
+	 */
+	public static function allowed( $kind, $target ) {
+		if ( 'theme_file' === $kind ) {
+			$file = GAM_Theme_Files::locate_target( $target );
+			return is_wp_error( $file ) ? $file : GAM_Theme_Files::allowed();
+		}
+		if ( 'plugin' === $kind || 'theme' === $kind ) {
+			return GAM_Extensions::allowed( false );
+		}
+		return true;
+	}
+
+	/**
+	 * @return true|array|WP_Error an array is a health report
+	 */
+	public static function restore( $kind, $target, $state, $change_id = 0 ) {
+		switch ( $kind ) {
+			case 'post':
+				return self::restore_post( (int) $target, $state );
+			case 'term':
+				return GAM_Structure::restore_term( (int) $target, $state );
+			case 'menu':
+				return GAM_Structure::restore_menu( (int) $target, $state );
+			case 'custom_css':
+				return GAM_Design::write_css( $state['css'], $target );
+			case 'settings':
+				return GAM_Site::write_options( $state );
+			case 'theme_file':
+				return GAM_Theme_Files::put( $target, $state, $change_id );
+			case 'plugin':
+				return GAM_Extensions::set_active( $target, ! empty( $state['active'] ), $change_id );
+			case 'theme':
+				return GAM_Extensions::switch_to( $state['stylesheet'], $change_id );
+		}
+		return new WP_Error( 'gam_bad_state', 'Unknown kind of change.', array( 'status' => 500 ) );
+	}
+
+	private static function capture_post( $id ) {
+		clean_post_cache( $id );
+		$post = get_post( $id );
+		if ( ! $post ) {
+			return null;
+		}
+		$out = array(
+			'fields' => array(),
+			'meta'   => array(),
+			'terms'  => array(),
+		);
+		foreach ( self::POST_FIELDS as $f ) {
+			$out['fields'][ $f ] = $post->$f;
+		}
+		foreach ( self::META_KEYS as $key ) {
+			$values = get_post_meta( $id, $key, false );
+			if ( $values ) {
+				$out['meta'][ $key ] = $values;
+			}
+		}
+		foreach ( get_object_taxonomies( $post->post_type ) as $tax ) {
+			$ids = wp_get_object_terms( $id, $tax, array( 'fields' => 'ids' ) );
+			if ( ! is_wp_error( $ids ) ) {
+				sort( $ids );
+				$out['terms'][ $tax ] = array_map( 'intval', $ids );
+			}
+		}
+		return $out;
+	}
+
+	private static function restore_post( $id, $state ) {
+		$post = get_post( $id );
+		if ( null === $state ) {
+			if ( ! $post || 'trash' === $post->post_status ) {
+				return true;
+			}
+			if ( EMPTY_TRASH_DAYS ) {
+				return wp_trash_post( $id ) ? true : new WP_Error( 'gam_undo_failed', 'Could not move it to the trash.', array( 'status' => 500 ) );
+			}
+			// Without a trash, "trash" would delete for good. Take it offline instead.
+			$r = wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ), true );
+			return is_wp_error( $r ) ? $r : true;
+		}
+		if ( ! $post ) {
+			return new WP_Error( 'gam_gone', 'This item has been deleted for good, so it cannot be put back.', array( 'status' => 410 ) );
+		}
+		if ( 'trash' === $state['fields']['post_status'] ) {
+			return GAM_Content::to_trash( $id );
+		}
+		if ( 'trash' === $post->post_status && ! wp_untrash_post( $id ) ) {
+			return new WP_Error( 'gam_undo_failed', 'Could not take it out of the trash.', array( 'status' => 500 ) );
+		}
+		// Meta first, so that SEO plugins and Elementor see it when the post is saved.
+		foreach ( self::META_KEYS as $key ) {
+			$want = $state['meta'][ $key ] ?? array();
+			if ( get_post_meta( $id, $key, false ) !== $want ) {
+				delete_post_meta( $id, $key );
+				foreach ( $want as $value ) {
+					add_post_meta( $id, $key, wp_slash( $value ) );
+				}
+			}
+		}
+		foreach ( $state['terms'] as $tax => $ids ) {
+			if ( taxonomy_exists( $tax ) ) {
+				wp_set_object_terms( $id, array_map( 'intval', $ids ), $tax );
+			}
+		}
+		$fields              = array_intersect_key( $state['fields'], array_flip( self::POST_FIELDS ) );
+		$fields['ID']        = $id;
+		$fields['edit_date'] = true;
+		$r                   = GAM_Content::save( $fields );
+		if ( is_wp_error( $r ) ) {
+			return $r;
+		}
+		GAM_Builders::clear_cache( $id );
+		return true;
+	}
+}

@@ -1,0 +1,381 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Page builders. Elementor pages can be read and written. Pages made with any other builder are
+ * recognised, so that their content is never overwritten by mistake.
+ */
+class GAM_Builders {
+
+	const MAX_BYTES = 8388608; // 8 MB of Elementor data for one page.
+	const MAX_DEPTH = 30;
+
+	const NAMES = array(
+		'elementor'  => 'Elementor',
+		'divi'       => 'Divi',
+		'wpbakery'   => 'WPBakery',
+		'beaver'     => 'Beaver Builder',
+		'bricks'     => 'Bricks',
+		'oxygen'     => 'Oxygen',
+		'breakdance' => 'Breakdance',
+		'siteorigin' => 'SiteOrigin',
+		'brizy'      => 'Brizy',
+		'avada'      => 'Avada',
+		'thrive'     => 'Thrive Architect',
+	);
+
+	/** Builders active on this site. */
+	public static function active() {
+		$found = array(
+			'elementor'  => defined( 'ELEMENTOR_VERSION' ) ? ELEMENTOR_VERSION : '',
+			'divi'       => defined( 'ET_BUILDER_VERSION' ) ? ET_BUILDER_VERSION : ( in_array( get_template(), array( 'Divi', 'Extra' ), true ) ? wp_get_theme( get_template() )->get( 'Version' ) : '' ),
+			'wpbakery'   => defined( 'WPB_VC_VERSION' ) ? WPB_VC_VERSION : '',
+			'beaver'     => defined( 'FL_BUILDER_VERSION' ) ? FL_BUILDER_VERSION : '',
+			'bricks'     => defined( 'BRICKS_VERSION' ) ? BRICKS_VERSION : '',
+			'oxygen'     => defined( 'CT_VERSION' ) ? CT_VERSION : '',
+			'breakdance' => defined( '__BREAKDANCE_VERSION' ) ? constant( '__BREAKDANCE_VERSION' ) : '',
+			'siteorigin' => defined( 'SITEORIGIN_PANELS_VERSION' ) ? SITEORIGIN_PANELS_VERSION : '',
+			'brizy'      => defined( 'BRIZY_VERSION' ) ? BRIZY_VERSION : '',
+			'avada'      => defined( 'FUSION_BUILDER_VERSION' ) ? FUSION_BUILDER_VERSION : '',
+			'thrive'     => defined( 'TVE_VERSION' ) ? TVE_VERSION : '',
+		);
+		$out = array();
+		foreach ( array_filter( $found ) as $id => $version ) {
+			$out[] = array(
+				'id'       => $id,
+				'name'     => self::NAMES[ $id ],
+				'version'  => (string) $version,
+				'editable' => 'elementor' === $id, // Content of the others can only be edited in the builder itself.
+			);
+		}
+		return $out;
+	}
+
+	/** Which builder made this post: an id from NAMES, "blocks" or "classic". */
+	public static function of( $post ) {
+		$post = get_post( $post );
+		$has  = function ( $key ) use ( $post ) {
+			return '' !== (string) maybe_serialize( get_post_meta( $post->ID, $key, true ) );
+		};
+		if ( 'builder' === get_post_meta( $post->ID, '_elementor_edit_mode', true ) ) {
+			return 'elementor';
+		}
+		if ( 'on' === get_post_meta( $post->ID, '_et_pb_use_builder', true ) || false !== strpos( $post->post_content, '[et_pb_' ) || false !== strpos( $post->post_content, '<!-- wp:divi/' ) ) {
+			return 'divi';
+		}
+		if ( get_post_meta( $post->ID, '_fl_builder_enabled', true ) ) {
+			return 'beaver';
+		}
+		if ( $has( '_bricks_page_content_2' ) && 'wordpress' !== get_post_meta( $post->ID, '_bricks_editor_mode', true ) ) {
+			return 'bricks';
+		}
+		if ( $has( 'ct_builder_shortcodes' ) || $has( '_ct_builder_shortcodes' ) || $has( 'ct_builder_json' ) || $has( '_ct_builder_json' ) ) {
+			return 'oxygen';
+		}
+		if ( $has( '_breakdance_data' ) || $has( 'breakdance_data' ) ) {
+			return 'breakdance';
+		}
+		if ( $has( 'panels_data' ) ) {
+			return 'siteorigin';
+		}
+		if ( $has( 'brizy_post_uid' ) || $has( 'brizy' ) ) {
+			return 'brizy';
+		}
+		if ( 'active' === get_post_meta( $post->ID, 'fusion_builder_status', true ) || false !== strpos( $post->post_content, '[fusion_' ) ) {
+			return 'avada';
+		}
+		if ( get_post_meta( $post->ID, 'tcb_editor_enabled', true ) ) {
+			return 'thrive';
+		}
+		if ( false !== strpos( $post->post_content, '[vc_row' ) ) {
+			return 'wpbakery';
+		}
+		return has_blocks( $post ) ? 'blocks' : 'classic';
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Elementor                                                           */
+	/* ------------------------------------------------------------------ */
+
+	private static function elementor_post( $id ) {
+		$post = GAM_Content::find( $id );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+		if ( 'trash' === $post->post_status ) {
+			return new WP_Error( 'gam_in_trash', 'This item is in the trash. Restore it first.', array( 'status' => 409 ) );
+		}
+		return $post;
+	}
+
+	public static function read_elementor( $p ) {
+		$post = self::elementor_post( $p['id'] );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+		$raw  = get_post_meta( $post->ID, '_elementor_data', true );
+		$data = is_string( $raw ) && '' !== $raw ? json_decode( $raw, true ) : ( is_array( $raw ) ? $raw : array() );
+		if ( null === $data ) {
+			return new WP_Error( 'gam_bad_elementor_data', 'The Elementor data stored for this page is damaged (not valid JSON).', array( 'status' => 500 ) );
+		}
+		$settings = get_post_meta( $post->ID, '_elementor_page_settings', true );
+		return array(
+			'id'               => $post->ID,
+			'title'            => $post->post_title,
+			'builder'          => self::of( $post ),
+			'elementor_active' => defined( 'ELEMENTOR_VERSION' ) ? ELEMENTOR_VERSION : false,
+			'saved_with'       => (string) get_post_meta( $post->ID, '_elementor_version', true ),
+			'template_type'    => (string) get_post_meta( $post->ID, '_elementor_template_type', true ),
+			'page_settings'    => is_array( $settings ) && $settings ? $settings : new stdClass(),
+			'modified_gmt'     => $post->post_modified_gmt,
+			'data'             => $data,
+		);
+	}
+
+	public static function write_elementor( $p, $dry ) {
+		$post = self::elementor_post( $p['id'] );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+		if ( ! defined( 'ELEMENTOR_VERSION' ) ) {
+			return new WP_Error( 'gam_no_elementor', 'Elementor is not active on this site.', array( 'status' => 409 ) );
+		}
+		$stale = GAM_Content::check_unmodified( $post, $p );
+		if ( $stale ) {
+			return $stale;
+		}
+		$builder = self::of( $post );
+		if ( 'elementor' !== $builder && ( isset( self::NAMES[ $builder ] ) || ( '' !== trim( $post->post_content ) && empty( $p['convert'] ) ) ) ) {
+			return new WP_Error(
+				'gam_not_elementor',
+				isset( self::NAMES[ $builder ] )
+					? 'This page was made with ' . self::NAMES[ $builder ] . ', not Elementor.'
+					: 'This page is not an Elementor page yet, and its current content would no longer show. Send convert: true to turn it into one.',
+				array( 'status' => 409 )
+			);
+		}
+		if ( ! array_key_exists( 'data', $p ) && ! array_key_exists( 'page_settings', $p ) ) {
+			return new WP_Error( 'gam_missing_fields', 'Send data, page_settings, or both.', array( 'status' => 400 ) );
+		}
+
+		$old_raw  = get_post_meta( $post->ID, '_elementor_data', true );
+		$old      = is_string( $old_raw ) ? json_decode( $old_raw, true ) : $old_raw;
+		$old_set  = get_post_meta( $post->ID, '_elementor_page_settings', true );
+		$strings  = array();
+		$known    = array( $old, $old_set );
+		array_walk_recursive( $known, function ( $v ) use ( &$strings ) {
+			if ( is_string( $v ) ) {
+				$strings[ $v ] = true;
+			}
+		} );
+		$context = array(
+			'known'      => $strings,
+			'pieces'     => GAM_HTML::pieces( array_map( 'strval', array_keys( $strings ) ) ),
+			'normalized' => 0,
+		);
+
+		$meta  = array();
+		$count = 0;
+		if ( array_key_exists( 'data', $p ) ) {
+			$data = $p['data'];
+			if ( is_string( $data ) ) {
+				$data = json_decode( $data, true );
+				if ( null === $data ) {
+					return new WP_Error( 'gam_bad_json', 'data is not valid JSON: ' . json_last_error_msg(), array( 'status' => 400 ) );
+				}
+			}
+			$ids   = array();
+			$error = self::check_elements( $data, 'data', 0, $ids );
+			if ( $error ) {
+				return $error;
+			}
+			$count = count( $ids );
+			$data  = self::clean_strings( $data, $context, 'data' );
+			if ( is_wp_error( $data ) ) {
+				return $data;
+			}
+			$json = wp_json_encode( $data );
+			if ( false === $json || strlen( $json ) > self::MAX_BYTES ) {
+				return new WP_Error( 'gam_too_large', 'The Elementor data is too large or could not be encoded.', array( 'status' => 413 ) );
+			}
+			$meta['_elementor_data'] = $json;
+		}
+		if ( array_key_exists( 'page_settings', $p ) ) {
+			if ( ! is_array( $p['page_settings'] ) ) {
+				return new WP_Error( 'gam_bad_settings', 'page_settings must be an object.', array( 'status' => 400 ) );
+			}
+			$settings = self::clean_strings( $p['page_settings'], $context, 'page_settings' );
+			if ( is_wp_error( $settings ) ) {
+				return $settings;
+			}
+			$meta['_elementor_page_settings'] = $settings;
+		}
+
+		$plan = array(
+			'id'       => $post->ID,
+			'elements' => $count,
+			'notes'    => $context['normalized'] ? array( $context['normalized'] . ' text value(s) were stored in WordPress\'s own spelling of the same markup.' ) : array(),
+		);
+		if ( $dry ) {
+			return $plan;
+		}
+
+		$change = GAM_Changes::begin( 'elementor.update', 'post', $post->ID, 'Elementor content of "' . $post->post_title . '"' );
+		if ( is_wp_error( $change ) ) {
+			return $change;
+		}
+		if ( 'elementor' !== $builder ) {
+			$meta['_elementor_edit_mode'] = 'builder';
+			if ( ! get_post_meta( $post->ID, '_elementor_template_type', true ) ) {
+				$meta['_elementor_template_type'] = 'page' === $post->post_type ? 'wp-page' : 'wp-post';
+			}
+		}
+		$meta['_elementor_version'] = ELEMENTOR_VERSION;
+		foreach ( $meta as $key => $value ) {
+			update_post_meta( $post->ID, $key, wp_slash( $value ) );
+		}
+		if ( isset( $meta['_elementor_data'] ) && get_post_meta( $post->ID, '_elementor_data', true ) !== $meta['_elementor_data'] ) {
+			$back = GAM_State::restore( 'post', $post->ID, json_decode( GAM_Changes::get( $change )['before_state'], true ) );
+			GAM_Changes::fail( $change, true === $back ? 'failed' : 'broken', 'The data did not save correctly.' );
+			return new WP_Error( 'gam_save_failed', 'The Elementor data did not save correctly, so the page was put back as it was.', array( 'status' => 500 ) );
+		}
+		self::clear_cache( $post->ID );
+		self::refresh_text( $post->ID );
+		GAM_Changes::done( $change );
+		GAM_Cache::purge( array( get_permalink( $post->ID ) ) );
+		$plan['change_id'] = $change;
+		$plan['link']      = get_permalink( $post->ID );
+		return $plan;
+	}
+
+	/**
+	 * Check the shape Elementor expects: a list of elements, each with a unique id, a type,
+	 * settings and child elements. Extra keys are left alone.
+	 */
+	private static function check_elements( $list, $path, $depth, &$ids ) {
+		$bad = function ( $why, $at ) {
+			return new WP_Error( 'gam_bad_elementor_data', $at . ': ' . $why, array( 'status' => 400 ) );
+		};
+		if ( ! is_array( $list ) || ( $list && array_keys( $list ) !== range( 0, count( $list ) - 1 ) ) ) {
+			return $bad( 'must be a list of elements.', $path );
+		}
+		if ( $depth > self::MAX_DEPTH ) {
+			return $bad( 'elements are nested too deeply.', $path );
+		}
+		foreach ( $list as $i => $el ) {
+			$at = $path . '[' . $i . ']';
+			if ( ! is_array( $el ) ) {
+				return $bad( 'must be an object.', $at );
+			}
+			if ( empty( $el['id'] ) || ! is_scalar( $el['id'] ) || ! preg_match( '/^[A-Za-z0-9_-]{1,64}$/', (string) $el['id'] ) ) {
+				return $bad( 'needs an id made of letters and digits.', $at );
+			}
+			if ( isset( $ids[ (string) $el['id'] ] ) ) {
+				return $bad( 'the id "' . $el['id'] . '" is used twice.', $at );
+			}
+			$ids[ (string) $el['id'] ] = true;
+			if ( empty( $el['elType'] ) || ! is_string( $el['elType'] ) || ! preg_match( '/^[a-z0-9_-]{1,64}$/', $el['elType'] ) ) {
+				return $bad( 'needs an elType, such as container, section, column or widget.', $at );
+			}
+			if ( 'widget' === $el['elType'] && ( empty( $el['widgetType'] ) || ! is_string( $el['widgetType'] ) || ! preg_match( '/^[A-Za-z0-9_-]{1,100}$/', $el['widgetType'] ) ) ) {
+				return $bad( 'a widget needs a widgetType.', $at );
+			}
+			if ( isset( $el['settings'] ) && ! is_array( $el['settings'] ) ) {
+				return $bad( 'settings must be an object.', $at );
+			}
+			if ( isset( $el['elements'] ) ) {
+				$error = self::check_elements( $el['elements'], $at . '.elements', $depth + 1, $ids );
+				if ( $error ) {
+					return $error;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Run every new piece of text through the HTML rules. Text already on the page is left alone.
+	 */
+	private static function clean_strings( $value, &$context, $path ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $k => $v ) {
+				if ( is_string( $k ) && false !== strpos( $k, '<' ) ) {
+					return new WP_Error( 'gam_unsafe_html', $path . ': a key contains markup.', array( 'status' => 422 ) );
+				}
+				$v = self::clean_strings( $v, $context, $path . '.' . $k );
+				if ( is_wp_error( $v ) ) {
+					return $v;
+				}
+				$value[ $k ] = $v;
+			}
+			return $value;
+		}
+		if ( ! is_string( $value ) || isset( $context['known'][ $value ] ) || GAM_Settings::get( 'allow_scripts' ) ) {
+			return $value;
+		}
+		// Browsers ignore control characters and spaces inside "javascript:".
+		$bare = preg_replace( '/[\x00-\x20\x7f]+/', '', html_entity_decode( $value, ENT_QUOTES, 'UTF-8' ) );
+		if ( preg_match( '#^(?:javascript:|vbscript:|data:[a-z]+/(?!(?:png|jpe?g|gif|webp)[;,]))#i', $bare ) ) {
+			return new WP_Error( 'gam_unsafe_html', $path . ': script links are not allowed.', array( 'status' => 422 ) );
+		}
+		// Elementor's "custom attributes" are written as name|value lines.
+		if ( preg_match( '/(?:^|[\s,"\'\/])on[a-z]{3,}\s*(?:\||=)/i', $value ) ) {
+			return new WP_Error( 'gam_unsafe_html', $path . ': event attributes such as onclick are not allowed.', array( 'status' => 422 ) );
+		}
+		if ( false === strpos( $value, '<' ) ) {
+			return $value;
+		}
+		$r = GAM_HTML::check( $value, $context['pieces'] );
+		if ( is_wp_error( $r ) ) {
+			return new WP_Error( $r->get_error_code(), $path . ': ' . $r->get_error_message(), $r->get_error_data() );
+		}
+		$context['normalized'] += $r['normalized'] ? 1 : 0;
+		return $r['html'];
+	}
+
+	/**
+	 * Make Elementor rebuild its CSS and cached HTML for a post. Harmless on other posts.
+	 */
+	public static function clear_cache( $post_id ) {
+		if ( 'builder' !== get_post_meta( $post_id, '_elementor_edit_mode', true ) ) {
+			return;
+		}
+		foreach ( array( '_elementor_css', '_elementor_element_cache', '_elementor_page_assets', '_elementor_inline_svg' ) as $key ) {
+			delete_post_meta( $post_id, $key );
+		}
+		if ( ! class_exists( '\Elementor\Plugin' ) || empty( \Elementor\Plugin::$instance->files_manager ) ) {
+			return;
+		}
+		try {
+			// Clears the generated files of the whole site: headers, footers and shared parts can be used anywhere.
+			\Elementor\Plugin::$instance->files_manager->clear_cache();
+		} catch ( \Throwable $e ) {
+			GAM_Log::add( 'elementor.cache', 'error', $e->getMessage(), $post_id );
+		}
+	}
+
+	/**
+	 * Elementor keeps a plain copy of the page in post_content, for search and for when Elementor is off.
+	 * Saving it also updates the modified date and makes a revision.
+	 */
+	private static function refresh_text( $post_id ) {
+		$text = null;
+		if ( class_exists( '\Elementor\Plugin' ) && isset( \Elementor\Plugin::$instance->db ) && method_exists( \Elementor\Plugin::$instance->db, 'get_plain_text' ) ) {
+			try {
+				ob_start();
+				$text = \Elementor\Plugin::$instance->db->get_plain_text( $post_id );
+			} catch ( \Throwable $e ) {
+				$text = null; // A widget could not be drawn here. The page itself is not affected.
+			} finally {
+				ob_end_clean();
+			}
+		}
+		$fields = array( 'ID' => $post_id );
+		if ( is_string( $text ) ) {
+			$fields['post_content'] = $text;
+		}
+		GAM_Content::save( $fields );
+	}
+}

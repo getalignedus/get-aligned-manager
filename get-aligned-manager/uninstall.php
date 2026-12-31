@@ -1,7 +1,7 @@
 <?php
 /**
  * Runs when the plugin is deleted from Plugins → Installed Plugins.
- * Removes keys, settings, the log table, the role and the automation user.
+ * Removes keys, settings, the log and undo tables, the role and the automation user.
  * Posts and images created through the API are kept, and reassigned to the first administrator.
  */
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
@@ -18,6 +18,8 @@ delete_site_transient( 'gam_update_info' );
 wp_clear_scheduled_hook( 'gam_daily_prune' );
 
 $table = $wpdb->prefix . 'gam_log';
+$wpdb->query( "DROP TABLE IF EXISTS $table" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+$table = $wpdb->prefix . 'gam_changes';
 $wpdb->query( "DROP TABLE IF EXISTS $table" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 $user = get_user_by( 'login', 'get-aligned-manager' );

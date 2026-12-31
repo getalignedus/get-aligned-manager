@@ -10,6 +10,9 @@ class GAM_Settings {
 
 	const OPTION = 'gam_settings';
 
+	// Switches that only someone who may create full keys can change.
+	const FULL_SWITCHES = array( 'allow_full', 'allow_scripts', 'allow_theme_php' );
+
 	public static function defaults() {
 		return array(
 			'enabled'          => true,      // Master switch. Off = every API call is refused.
@@ -19,6 +22,9 @@ class GAM_Settings {
 			'allowed_hosts'    => '',        // Optional: image download hosts allowed, one per line. Empty = any public https host.
 			'max_image_mb'     => 10,
 			'author_id'        => 0,         // Byline for new posts. 0 = the Automation user.
+			'allow_full'       => false,     // May full access keys use the full-site routes? Off = they work like blog keys.
+			'allow_scripts'    => false,     // May full access keys add scripts, iframes, forms and other raw HTML?
+			'allow_theme_php'  => false,     // May full access keys edit PHP files in a child theme?
 		);
 	}
 
@@ -53,6 +59,10 @@ class GAM_Settings {
 			$out['author_id'] = 0;
 		}
 		$out['max_image_mb']     = isset( $input['max_image_mb'] ) ? max( 1, min( 50, (int) $input['max_image_mb'] ) ) : $d['max_image_mb'];
+
+		foreach ( self::FULL_SWITCHES as $switch ) {
+			$out[ $switch ] = GAM_Keys::can_manage_full() ? ! empty( $input[ $switch ] ) : (bool) self::get( $switch );
+		}
 
 		$hosts = array();
 		if ( ! empty( $input['allowed_hosts'] ) ) {

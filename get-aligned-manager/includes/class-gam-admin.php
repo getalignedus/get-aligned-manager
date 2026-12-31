@@ -16,6 +16,7 @@ class GAM_Admin {
 		add_action( 'admin_post_gam_create_key', array( __CLASS__, 'handle_create_key' ) );
 		add_action( 'admin_post_gam_revoke_key', array( __CLASS__, 'handle_revoke_key' ) );
 		add_action( 'admin_post_gam_delete_key', array( __CLASS__, 'handle_delete_key' ) );
+		add_action( 'admin_post_gam_undo', array( __CLASS__, 'handle_undo' ) );
 		add_action( 'admin_post_gam_check_updates', array( __CLASS__, 'handle_check_updates' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( GAM_FILE ), array( __CLASS__, 'action_links' ) );
 	}
@@ -56,7 +57,12 @@ class GAM_Admin {
 	public static function handle_create_key() {
 		self::guard( 'gam_create_key' );
 		$label  = isset( $_POST['label'] ) ? sanitize_text_field( wp_unslash( $_POST['label'] ) ) : '';
-		$result = GAM_Keys::create( $label );
+		$level  = isset( $_POST['level'] ) && GAM_Keys::LEVEL_FULL === $_POST['level'] ? GAM_Keys::LEVEL_FULL : GAM_Keys::LEVEL_BLOG;
+		if ( GAM_Keys::LEVEL_FULL === $level && empty( $_POST['confirm_full'] ) ) {
+			$result = new WP_Error( 'gam_not_confirmed', __( 'No key was created. To create a full access key, tick the box that says you understand what it can do.', 'get-aligned-manager' ) );
+		} else {
+			$result = GAM_Keys::create( $label, $level );
+		}
 		if ( is_wp_error( $result ) ) {
 			set_transient( 'gam_notice_' . get_current_user_id(), array( 'error', $result->get_error_message() ), 120 );
 		} else {
@@ -81,6 +87,30 @@ class GAM_Admin {
 		$id = isset( $_POST['key_id'] ) ? sanitize_key( wp_unslash( $_POST['key_id'] ) ) : '';
 		GAM_Keys::delete( $id );
 		wp_safe_redirect( self::url() );
+		exit;
+	}
+
+	public static function handle_undo() {
+		$id = isset( $_POST['change_id'] ) ? absint( $_POST['change_id'] ) : 0;
+		self::guard( 'gam_undo_' . $id );
+		if ( ! GAM_Keys::can_manage_full() ) {
+			wp_die( esc_html__( 'Not allowed.', 'get-aligned-manager' ), 403 );
+		}
+		$result = GAM_Changes::undo( $id, ! empty( $_POST['force'] ) );
+		if ( is_wp_error( $result ) ) {
+			$msg = array( 'error', $result->get_error_message() );
+			if ( 'gam_changed_since' === $result->get_error_code() ) {
+				$msg = array( 'error', __( 'This has been changed again since, so undoing would also lose the later change. To do that anyway, tick "even if changed since" next to Undo.', 'get-aligned-manager' ) );
+			}
+		} else {
+			/* translators: %d: number of the change */
+			$msg = array( 'success', sprintf( __( 'Change %d was undone.', 'get-aligned-manager' ), $id ) );
+			if ( ! empty( $result['health'] ) && 'unverified' === $result['health']['status'] ) {
+				$msg = array( 'warning', $msg[1] . ' ' . implode( ' ', $result['health']['problems'] ) );
+			}
+		}
+		set_transient( 'gam_notice_' . get_current_user_id(), $msg, 120 );
+		wp_safe_redirect( self::url() . '#gam-changes' );
 		exit;
 	}
 
@@ -118,13 +148,15 @@ class GAM_Admin {
 		delete_transient( 'gam_newkey_' . $uid );
 		delete_transient( 'gam_notice_' . $uid );
 		$keys    = GAM_Keys::all();
+		$full    = GAM_Keys::can_manage_full();
+		$changes = GAM_Changes::recent( 30 );
 		$log     = GAM_Log::recent( 50 );
 		$today   = GAM_Log::posts_created_today();
 		$base    = rest_url( GAM_NS );
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Get Aligned Manager', 'get-aligned-manager' ); ?></h1>
-			<p><?php esc_html_e( 'Lets your agency\'s automated tools publish blog posts and upload images with an API key. Keys cannot edit pages, menus, plugins, settings or users, and cannot sign in to wp-admin.', 'get-aligned-manager' ); ?></p>
+			<p><?php esc_html_e( 'Lets your agency\'s automated tools work on this site with an API key. A blog key can only publish posts and upload images. A full access key can also change pages, menus, plugins, themes and some settings, but only while "Full site access" is on below. No key can sign in to wp-admin or touch users and passwords.', 'get-aligned-manager' ); ?></p>
 
 			<?php if ( $notice ) : ?>
 				<div class="notice notice-<?php echo esc_attr( $notice[0] ); ?>"><p><?php echo esc_html( $notice[1] ); ?></p></div>
@@ -140,6 +172,8 @@ class GAM_Admin {
 
 			<?php if ( ! $s['enabled'] ) : ?>
 				<div class="notice notice-error"><p><?php esc_html_e( 'Automation is switched OFF. Every API call is refused.', 'get-aligned-manager' ); ?></p></div>
+			<?php elseif ( $s['allow_full'] ) : ?>
+				<div class="notice notice-info"><p><?php esc_html_e( 'Full site access is ON. Full access keys can change this site. Switch it off when the work is done.', 'get-aligned-manager' ); ?></p></div>
 			<?php endif; ?>
 
 			<h2><?php esc_html_e( 'Settings', 'get-aligned-manager' ); ?></h2>
@@ -191,6 +225,19 @@ class GAM_Admin {
 						<th scope="row"><label for="gam_mb"><?php esc_html_e( 'Max image size (MB)', 'get-aligned-manager' ); ?></label></th>
 						<td><input id="gam_mb" type="number" min="1" max="50" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[max_image_mb]" value="<?php echo esc_attr( $s['max_image_mb'] ); ?>" class="small-text"></td>
 					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Full site access', 'get-aligned-manager' ); ?></th>
+						<td><fieldset <?php disabled( ! $full ); ?>>
+							<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[allow_full]" value="1" <?php checked( $s['allow_full'] ); ?>> <strong><?php esc_html_e( 'Allow full site access', 'get-aligned-manager' ); ?></strong></label>
+							<p class="description"><?php esc_html_e( 'Lets full access keys edit pages, menus, design and settings, and install, update and switch plugins and themes. While this is off, a full access key can only do what a blog key can. Blog keys are not affected.', 'get-aligned-manager' ); ?></p>
+							<br>
+							<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[allow_scripts]" value="1" <?php checked( $s['allow_scripts'] ); ?>> <?php esc_html_e( 'Allow scripts and embeds', 'get-aligned-manager' ); ?></label>
+							<p class="description"><?php esc_html_e( 'Lets full access keys add scripts, iframes (such as maps), forms and other raw code to pages. While this is off, what is already there can stay but nothing new can be added.', 'get-aligned-manager' ); ?></p>
+							<br>
+							<label><input type="checkbox" name="<?php echo esc_attr( GAM_Settings::OPTION ); ?>[allow_theme_php]" value="1" <?php checked( $s['allow_theme_php'] ); ?>> <?php esc_html_e( 'Allow PHP edits in the child theme', 'get-aligned-manager' ); ?></label>
+							<p class="description"><?php esc_html_e( 'The most powerful option: PHP code can do anything on the site, including things keys are otherwise never allowed to do. Turn it on only while a theme change needs it.', 'get-aligned-manager' ); ?></p>
+						</fieldset></td>
+					</tr>
 				</table>
 				<?php submit_button(); ?>
 			</form>
@@ -200,11 +247,28 @@ class GAM_Admin {
 				<input type="hidden" name="action" value="gam_create_key">
 				<?php wp_nonce_field( 'gam_create_key' ); ?>
 				<input type="text" name="label" placeholder="<?php esc_attr_e( 'Label, e.g. Claude daily blog', 'get-aligned-manager' ); ?>" class="regular-text" required>
+				<p>
+					<label><input type="radio" name="level" value="blog" checked> <strong><?php esc_html_e( 'Blog key', 'get-aligned-manager' ); ?></strong> <?php esc_html_e( '(recommended): publish posts and upload images, nothing else.', 'get-aligned-manager' ); ?></label>
+				</p>
+				<?php if ( $full ) : ?>
+					<p>
+						<label><input type="radio" name="level" value="full"> <strong><?php esc_html_e( 'Full access key', 'get-aligned-manager' ); ?></strong> <?php esc_html_e( ': manage the whole site.', 'get-aligned-manager' ); ?></label>
+					</p>
+					<div style="border-left:4px solid #b32d2e;background:#fff;padding:8px 14px;margin:0 0 12px 24px;max-width:680px">
+						<p><strong><?php esc_html_e( 'Warning: a full access key is almost as powerful as an administrator password.', 'get-aligned-manager' ); ?></strong>
+						<?php esc_html_e( 'Whoever has it can change or hide any page, change the design, and install, update or switch off plugins and themes. Give it only to people and tools you trust with the whole site, and revoke it when it is no longer needed.', 'get-aligned-manager' ); ?></p>
+						<p><label><input type="checkbox" name="confirm_full" value="1"> <?php esc_html_e( 'I understand, and I want to create a key that can change this whole site.', 'get-aligned-manager' ); ?></label></p>
+						<?php if ( ! $s['allow_full'] ) : ?>
+							<p class="description"><?php esc_html_e( 'The key will only work as a blog key until you also tick "Allow full site access" above.', 'get-aligned-manager' ); ?></p>
+						<?php endif; ?>
+					</div>
+				<?php endif; ?>
 				<?php submit_button( __( 'Create key', 'get-aligned-manager' ), 'secondary', 'submit', false ); ?>
 			</form>
 			<table class="widefat striped">
 				<thead><tr>
 					<th><?php esc_html_e( 'Label', 'get-aligned-manager' ); ?></th>
+					<th><?php esc_html_e( 'Level', 'get-aligned-manager' ); ?></th>
 					<th><?php esc_html_e( 'Key ID', 'get-aligned-manager' ); ?></th>
 					<th><?php esc_html_e( 'Created', 'get-aligned-manager' ); ?></th>
 					<th><?php esc_html_e( 'Last used', 'get-aligned-manager' ); ?></th>
@@ -213,11 +277,12 @@ class GAM_Admin {
 				</tr></thead>
 				<tbody>
 				<?php if ( ! $keys ) : ?>
-					<tr><td colspan="6"><?php esc_html_e( 'No keys yet.', 'get-aligned-manager' ); ?></td></tr>
+					<tr><td colspan="7"><?php esc_html_e( 'No keys yet.', 'get-aligned-manager' ); ?></td></tr>
 				<?php endif; ?>
 				<?php foreach ( array_reverse( $keys ) as $k ) : ?>
 					<tr>
 						<td><?php echo esc_html( $k['label'] ); ?></td>
+						<td><?php echo GAM_Keys::LEVEL_FULL === GAM_Keys::level( $k ) ? '<strong style="color:#b32d2e">' . esc_html__( 'Full access', 'get-aligned-manager' ) . '</strong>' : esc_html__( 'Blog', 'get-aligned-manager' ); ?></td>
 						<td><code>gam_<?php echo esc_html( $k['id'] ); ?>.…</code></td>
 						<td><?php echo self::fmt_time( $k['created_gmt'] ); // phpcs:ignore WordPress.Security.EscapeOutput ?></td>
 						<td><?php echo self::fmt_time( $k['last_used_gmt'] ); // phpcs:ignore WordPress.Security.EscapeOutput ?><?php echo $k['last_ip'] ? ' <span class="description">(' . esc_html( $k['last_ip'] ) . ')</span>' : ''; ?></td>
@@ -268,6 +333,46 @@ class GAM_Admin {
 				<?php wp_nonce_field( 'gam_check_updates' ); ?>
 				<?php submit_button( __( 'Check for updates now', 'get-aligned-manager' ), 'secondary', 'submit', false ); ?>
 			</form>
+
+			<h2 id="gam-changes"><?php esc_html_e( 'Changes by full access keys', 'get-aligned-manager' ); ?></h2>
+			<p class="description"><?php echo esc_html( sprintf( /* translators: %d: days */ __( 'Undo puts back what was there just before a change. Kept for %d days.', 'get-aligned-manager' ), GAM_Changes::KEEP_DAYS ) ); ?></p>
+			<table class="widefat striped">
+				<thead><tr>
+					<th>#</th>
+					<th><?php esc_html_e( 'When', 'get-aligned-manager' ); ?></th>
+					<th><?php esc_html_e( 'Change', 'get-aligned-manager' ); ?></th>
+					<th><?php esc_html_e( 'By', 'get-aligned-manager' ); ?></th>
+					<th><?php esc_html_e( 'Status', 'get-aligned-manager' ); ?></th>
+					<th><?php esc_html_e( 'Undo', 'get-aligned-manager' ); ?></th>
+				</tr></thead>
+				<tbody>
+				<?php if ( ! $changes ) : ?>
+					<tr><td colspan="6"><?php esc_html_e( 'Nothing yet.', 'get-aligned-manager' ); ?></td></tr>
+				<?php endif; ?>
+				<?php foreach ( $changes as $c ) : ?>
+					<tr>
+						<td><?php echo (int) $c['id']; ?></td>
+						<td><?php echo self::fmt_time( str_replace( 'T', ' ', rtrim( $c['date'], 'Z' ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput ?></td>
+						<td><code><?php echo esc_html( $c['action'] ); ?></code> <?php echo esc_html( $c['summary'] ); ?></td>
+						<td><code><?php echo esc_html( $c['by'] ); ?></code></td>
+						<td><?php echo esc_html( $c['status'] ); ?></td>
+						<td>
+							<?php if ( $c['can_undo'] && $full ) : ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+									<input type="hidden" name="action" value="gam_undo">
+									<input type="hidden" name="change_id" value="<?php echo (int) $c['id']; ?>">
+									<?php wp_nonce_field( 'gam_undo_' . $c['id'] ); ?>
+									<button class="button"><?php esc_html_e( 'Undo', 'get-aligned-manager' ); ?></button>
+									<label class="description" style="white-space:nowrap"><input type="checkbox" name="force" value="1"> <?php esc_html_e( 'even if changed since', 'get-aligned-manager' ); ?></label>
+								</form>
+							<?php else : ?>
+								<span class="description"><?php echo esc_html( $c['note'] ); ?></span>
+							<?php endif; ?>
+						</td>
+					</tr>
+				<?php endforeach; ?>
+				</tbody>
+			</table>
 
 			<h2><?php esc_html_e( 'Recent activity', 'get-aligned-manager' ); ?></h2>
 			<table class="widefat striped">
