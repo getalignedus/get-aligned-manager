@@ -10,6 +10,9 @@ class GAM_Log {
 
 	const KEEP_DAYS = 180;
 
+	// The actions a blog key can see in GET /log. Everything a full key does stays out of its view.
+	const BLOG_ACTIONS = array( 'auth', 'key.create', 'key.revoke', 'post.create', 'post.update', 'media.upload', 'media.update', 'cache.purge' );
+
 	public static function table() {
 		global $wpdb;
 		return $wpdb->prefix . 'gam_log';
@@ -61,8 +64,21 @@ class GAM_Log {
 		$limit  = max( 1, min( 500, (int) $limit ) );
 		$offset = max( 0, (int) $offset );
 		$table  = self::table();
+		$where  = '' === GAM_Auth::current_key_id() || GAM_Auth::is_admin_key() ? '1 = 1' : "action NOT IN ('" . implode( "','", array_keys( GAM_Admin_Actions::all() ) ) . "')";
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $table ORDER BY id DESC LIMIT %d OFFSET %d", $limit, $offset ), ARRAY_A );
+		return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $table WHERE $where ORDER BY id DESC LIMIT %d OFFSET %d", $limit, $offset ), ARRAY_A );
+	}
+
+	/**
+	 * What a blog key sees: the same entries as before full access existed.
+	 */
+	public static function recent_blog( $limit = 100 ) {
+		global $wpdb;
+		$limit = max( 1, min( 500, (int) $limit ) );
+		$table = self::table();
+		$in    = implode( ',', array_fill( 0, count( self::BLOG_ACTIONS ), '%s' ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders
+		return $wpdb->get_results( $wpdb->prepare( "SELECT * FROM $table WHERE action IN ($in) ORDER BY id DESC LIMIT %d", array_merge( self::BLOG_ACTIONS, array( $limit ) ) ), ARRAY_A );
 	}
 
 	/**

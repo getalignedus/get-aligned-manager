@@ -174,7 +174,7 @@ class GAM_Updater {
 			'last_updated'  => $latest ? $latest['published'] : '',
 			'download_link' => $latest ? $latest['package'] : '',
 			'sections'      => array(
-				'description' => esc_html__( 'A limited, key-based API that lets your automated tools publish blog posts and upload images.', 'get-aligned-manager' ),
+				'description' => esc_html__( 'A key-based API for your automated tools. Blog keys publish posts and images; full access keys, which an administrator has to create and switch on, can manage the whole site.', 'get-aligned-manager' ),
 				'changelog'   => $latest && $latest['changelog'] ? wpautop( esc_html( $latest['changelog'] ) ) : esc_html__( 'See the release notes on GitHub.', 'get-aligned-manager' ),
 			),
 		);

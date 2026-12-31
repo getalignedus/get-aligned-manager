@@ -6,6 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * REST routes under /wp-json/get-aligned-manager/v1/.
  * Every route needs an automation key (see GAM_Auth::check) and is logged.
+ * These are the routes blog keys can use. Routes for full keys are in GAM_REST_Full.
  */
 class GAM_REST {
 
@@ -114,6 +115,11 @@ class GAM_REST {
 		return new WP_Error( $code, $message, array( 'status' => $status ) );
 	}
 
+	/** Full keys can add dry_run to every write. For blog keys these routes ignore it, as they always have. */
+	private static function full_dry_run( $p ) {
+		return GAM_Auth::is_full() && is_array( $p ) && isset( $p['dry_run'] ) && rest_sanitize_boolean( $p['dry_run'] );
+	}
+
 	private static function created_by_automation( $post_id ) {
 		return '' !== (string) get_post_meta( $post_id, '_gam_created', true );
 	}
@@ -144,7 +150,7 @@ class GAM_REST {
 		);
 	}
 
-	private static function format_media( $id ) {
+	public static function format_media( $id ) {
 		$large = wp_get_attachment_image_src( $id, 'large' );
 		return array(
 			'id'             => (int) $id,
@@ -208,7 +214,7 @@ class GAM_REST {
 		if ( function_exists( 'wp_cache_clear_cache' ) ) {
 			$cache[] = 'wp-super-cache';
 		}
-		return rest_ensure_response( array(
+		$out = array(
 			'site'                 => get_bloginfo( 'name' ),
 			'url'                  => home_url( '/' ),
 			'timezone'             => wp_timezone_string(),
@@ -222,7 +228,27 @@ class GAM_REST {
 			'allow_own_edits'      => (bool) GAM_Settings::get( 'allow_own_edits' ),
 			'seo_plugins'          => GAM_SEO::active_plugins(),
 			'cache_plugins'        => $cache,
-		) );
+		);
+		if ( GAM_Keys::LEVEL_BLOG !== GAM_Keys::level( $key ) ) {
+			// Not for blog keys, which get exactly what they always got.
+			$out['key_level']   = GAM_Keys::level( $key );
+			$out['full_access'] = GAM_Auth::is_full();
+			if ( GAM_Auth::is_full() ) {
+				$ok = GAM_Theme_Files::allowed();
+
+				$out['admin_access']    = GAM_Auth::is_admin_key();
+				$out['allow_scripts']   = (bool) GAM_Settings::get( 'allow_scripts' );
+				$out['allow_theme_php'] = (bool) GAM_Settings::get( 'allow_theme_php' );
+				$out['file_edits']      = true === $ok;
+				$out['installs']        = ! is_multisite() && wp_is_file_mod_allowed( 'gam_site_change' );
+				$out['theme']           = get_stylesheet();
+				$out['block_theme']     = wp_is_block_theme();
+				$out['child_theme']     = is_child_theme();
+				$out['page_builders']   = GAM_Builders::active();
+				$out['php']             = PHP_VERSION;
+			}
+		}
+		return rest_ensure_response( $out );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -411,6 +437,9 @@ class GAM_REST {
 		}
 
 		GAM_Log::add( 'post.create', 'ok', $status . ': ' . $title, $post_id );
+		if ( GAM_Auth::is_full() ) {
+			GAM_Changes::created( 'post.create', 'post', $post_id, 'post "' . $title . '" (' . $status . ')' );
+		}
 
 		$out          = self::format_post( $post_id );
 		$out['notes'] = $notes;
@@ -420,6 +449,9 @@ class GAM_REST {
 	}
 
 	public static function update_post( WP_REST_Request $request ) {
+		if ( GAM_Auth::is_full() ) {
+			return GAM_REST_Full::forward( 'content.update', $request );
+		}
 		$post_id = (int) $request['id'];
 		$post    = get_post( $post_id );
 		if ( ! $post || 'post' !== $post->post_type ) {
@@ -658,6 +690,15 @@ class GAM_REST {
 			return rest_ensure_response( $out );
 		}
 
+		if ( self::full_dry_run( $p ) ) {
+			$cleanup();
+			return rest_ensure_response( array(
+				'dry_run'  => true,
+				'valid'    => true,
+				'filename' => $filename,
+			) );
+		}
+
 		$file = array(
 			'name'     => $filename,
 			'tmp_name' => $tmp,
@@ -679,6 +720,12 @@ class GAM_REST {
 		}
 
 		GAM_Log::add( 'media.upload', 'ok', $filename, $id );
+		if ( GAM_Auth::is_full() ) {
+			$change = GAM_Changes::begin_final( 'media.upload', $id, 'Uploaded ' . $filename, 'An upload cannot be undone from here. Delete the file in the media library.' );
+			if ( ! is_wp_error( $change ) ) {
+				GAM_Changes::done( $change );
+			}
+		}
 		$out              = self::format_media( $id );
 		$out['duplicate'] = false;
 		$res              = rest_ensure_response( $out );
@@ -702,6 +749,9 @@ class GAM_REST {
 	 * Change alt text, title or caption. Only on images this API uploaded.
 	 */
 	public static function update_media( WP_REST_Request $request ) {
+		if ( GAM_Auth::is_full() ) {
+			return GAM_REST_Full::forward( 'media.details', $request );
+		}
 		$id = (int) $request['id'];
 		if ( 'attachment' !== get_post_type( $id ) ) {
 			return self::error( 'gam_not_found', 'Media not found.', 404, 'media.update', $id );
@@ -744,6 +794,13 @@ class GAM_REST {
 				}
 			}
 		}
+		if ( self::full_dry_run( $p ) ) {
+			return rest_ensure_response( array(
+				'dry_run' => true,
+				'valid'   => true,
+				'urls'    => $urls,
+			) );
+		}
 		$done = GAM_Cache::purge( $urls );
 		GAM_Log::add( 'cache.purge', 'ok', implode( ', ', $done ) . ( $urls ? ' (' . count( $urls ) . ' URLs)' : ' (all)' ) );
 		return rest_ensure_response( array(
@@ -754,6 +811,6 @@ class GAM_REST {
 
 	public static function get_log( WP_REST_Request $request ) {
 		$limit = $request['limit'] ? (int) $request['limit'] : 50;
-		return rest_ensure_response( GAM_Log::recent( $limit ) );
+		return rest_ensure_response( GAM_Auth::is_full() ? GAM_Log::recent( $limit ) : GAM_Log::recent_blog( $limit ) );
 	}
 }
