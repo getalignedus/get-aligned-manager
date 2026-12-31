@@ -163,8 +163,8 @@ check("Undo puts the fields back", s == 200 and wp(f'echo json_encode([get_field
 s, r = call("PATCH", f"/content/{cid}", {"status": "publish", "parent": area})
 html = shown(cid)
 check("Publish it: the new text shows, the old does not", s == 200 and r["parent"] == area and "Plumber in Boulder" in html and "Boulder title" in html and "Plumber in Denver" not in html and "maps.example" in html, r)
-other = wp('$i = wp_insert_post(["post_type"=>"page","post_title"=>"Beaver page","post_content"=>"x"]); update_post_meta($i, "_fl_builder_enabled", 1); echo $i;')
-s, r = call("POST", f"/content/{other}/copy", {"title": "Beaver copy"})
+other = wp('$i = wp_insert_post(["post_type"=>"page","post_title"=>"SiteOrigin page","post_content"=>"x"]); update_post_meta($i, "panels_data", ["widgets" => []]); echo $i;')
+s, r = call("POST", f"/content/{other}/copy", {"title": "SiteOrigin copy"})
 check("A page of a builder that is not supported is not copied", s == 409 and code(r) == "gam_builder_content", r)
 check("The original is untouched", raw(area) == source)
 

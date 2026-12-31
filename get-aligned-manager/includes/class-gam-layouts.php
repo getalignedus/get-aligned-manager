@@ -8,16 +8,27 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * A layout becomes a tree of nodes, each with a path such as "0.0.1". An edit changes one node, and
  * everything else is written back exactly as it was. How a builder stores its layouts is up to a format
- * class (GAM_Shortcodes), so this class knows nothing about any one builder.
+ * class (GAM_Shortcodes, GAM_Trees), so this class knows nothing about any one builder.
  *
  * A node is an object with "type" (null for the text between nodes) and "children".
  */
 class GAM_Layouts {
 
 	const FORMATS = array(
-		'divi'     => 'GAM_Shortcodes', // Divi 4. Divi 5 has its own class.
-		'wpbakery' => 'GAM_Shortcodes',
-		'avada'    => 'GAM_Shortcodes',
+		'divi'       => 'GAM_Shortcodes', // Divi 4. Divi 5 has its own class.
+		'wpbakery'   => 'GAM_Shortcodes',
+		'avada'      => 'GAM_Shortcodes',
+		'beaver'     => 'GAM_Trees',
+		'bricks'     => 'GAM_Trees',
+		'oxygen'     => 'GAM_Trees',
+		'breakdance' => 'GAM_Trees',
+	);
+
+	// Where builders keep headers, footers and other shared parts. Visitors cannot open these on their own.
+	const PARTS = array(
+		'et_header_layout', 'et_body_layout', 'et_footer_layout', 'et_pb_layout', 'fl-builder-template', 'bricks_template', 'ct_template', 'oxy_user_library',
+		'breakdance_template', 'breakdance_header', 'breakdance_footer', 'breakdance_popup', 'breakdance_block',
+		'oxygen_template', 'oxygen_header', 'oxygen_footer', 'oxygen_popup', 'oxygen_block',
 	);
 
 	const MAX_BYTES = 8388608;
@@ -31,9 +42,12 @@ class GAM_Layouts {
 		return isset( self::FORMATS[ $builder ] ) && call_user_func( array( self::FORMATS[ $builder ], 'active' ), $builder );
 	}
 
-	/** Pages and other content, and the parts of the Theme Builder and Divi Library. */
+	/** Pages and other content, and the parts of the Theme Builder and of builder libraries. */
 	private static function find( $id ) {
-		$post = GAM_Divi::find( $id );
+		$post = get_post( (int) $id );
+		if ( ! $post || ! in_array( $post->post_type, self::PARTS, true ) || 'trash' === $post->post_status ) {
+			$post = GAM_Divi::find( $id );
+		}
 		if ( ! is_wp_error( $post ) && GAM_Divi::is_layout( $post->post_content ) ) {
 			return self::bad( 'gam_divi_5', 'This is a Divi 5 layout. Use /content/' . $post->ID . '/divi.', 409 );
 		}
@@ -244,7 +258,7 @@ class GAM_Layouts {
 		$known   = $format::problems( $builder, $before );
 		$context = GAM_Builders::context( $format::strings( $before ) );
 		if ( $has ) {
-			$nodes = $format::sent( $builder, $p['content'], (object) array( 'children' => array() ) );
+			$nodes = $format::sent( $builder, $p['content'], $before, true );
 			if ( is_wp_error( $nodes ) ) {
 				return $nodes;
 			}
@@ -313,6 +327,31 @@ class GAM_Layouts {
 		return empty( $p['outline_only'] ) ? $out + array( 'content' => $format::whole( $root ) ) : $out;
 	}
 
+	/** Headers, footers, templates and library items that builders keep apart from the pages. */
+	public static function parts( $p ) {
+		$types = array_values( array_filter( self::PARTS, 'post_type_exists' ) );
+		$out   = array();
+		foreach ( $types ? get_posts( array(
+			'post_type'   => $types,
+			'post_status' => array( 'publish', 'draft', 'private', 'pending', 'future' ),
+			'numberposts' => 200,
+			'orderby'     => 'title',
+			'order'       => 'ASC',
+		) ) : array() as $post ) {
+			$builder = GAM_Builders::of( $post );
+			$out[]   = array(
+				'id'       => $post->ID,
+				'type'     => $post->post_type,
+				'kind'     => (string) get_post_meta( $post->ID, '_bricks_template_type', true ),
+				'title'    => $post->post_title,
+				'status'   => $post->post_status,
+				'builder'  => $builder,
+				'editable' => GAM_Divi::is_layout( $post->post_content ) || self::editable( $builder ),
+			);
+		}
+		return array( 'items' => $out );
+	}
+
 	private static function not_here( $builder, $id ) {
 		if ( 'elementor' === $builder ) {
 			return 'This page is made with Elementor. Use /content/' . $id . '/elementor.';
@@ -359,6 +398,8 @@ class GAM_Layouts {
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
 		}
+		$plan['root']->discard = ! empty( $p['discard_draft'] );
+
 		$save = $format::close( $builder, $plan['root'], $post );
 		if ( is_wp_error( $save ) ) {
 			return $save;
@@ -366,7 +407,7 @@ class GAM_Layouts {
 		if ( strlen( (string) wp_json_encode( $save ) ) > self::MAX_BYTES ) {
 			return self::bad( 'gam_too_large', 'The layout is too large.', 413 );
 		}
-		$changed = self::differs( $post, $save );
+		$changed = $start || ( $save['changed'] ?? self::differs( $post, $save ) );
 		$out     = array(
 			'id'      => $post->ID,
 			'builder' => $builder,
@@ -380,7 +421,7 @@ class GAM_Layouts {
 		if ( is_wp_error( $change ) ) {
 			return $change;
 		}
-		$r = self::store( $format, $builder, $post->ID, $save );
+		$r = self::store( $format, $builder, $post->ID, $save, $plan['root'] );
 		if ( is_wp_error( $r ) ) {
 			$back = GAM_State::restore( 'post', $post->ID, json_decode( GAM_Changes::get( $change )['before_state'], true ) );
 			GAM_Changes::fail( $change, true === $back ? 'failed' : 'broken', $r->get_error_message() );
@@ -388,7 +429,7 @@ class GAM_Layouts {
 		}
 		$format::refresh( $builder, $post->ID );
 		GAM_Changes::done( $change );
-		$link = in_array( $post->post_type, GAM_Divi::LAYOUTS, true ) ? '' : get_permalink( $post->ID );
+		$link = in_array( $post->post_type, self::PARTS, true ) ? '' : get_permalink( $post->ID );
 		GAM_Cache::purge( $link ? array( $link ) : array() );
 		return $out + array(
 			'outline'   => self::outline( $format, $format::open( $builder, get_post( $post->ID ) )->children ),
@@ -413,18 +454,27 @@ class GAM_Layouts {
 	}
 
 	/** Save, and make sure that nothing changed the layout on the way. */
-	private static function store( $format, $builder, $id, $save ) {
-		GAM_State::without_meta_filters( function () use ( $id, $save ) {
-			foreach ( $save['meta'] as $key => $value ) {
+	private static function store( $format, $builder, $id, $save, $root ) {
+		$call = $save['call'] ?? null; // The builder's own way of saving.
+		try {
+			$r = $call ? $call() : true;
+		} catch ( \Throwable $e ) {
+			$r = self::bad( 'gam_save_failed', 'The page builder stopped with an error, so the page was put back as it was: ' . $e->getMessage(), 500 );
+		}
+		if ( is_wp_error( $r ) ) {
+			return $r;
+		}
+		GAM_State::without_meta_filters( function () use ( $id, $save, $call ) {
+			foreach ( $call ? array() : $save['meta'] as $key => $value ) {
 				update_post_meta( $id, $key, wp_slash( $value ) );
 			}
 		} );
-		$r = GAM_Content::save( array( 'ID' => $id ) + $save['fields'] );
+		$r = GAM_Content::save( array( 'ID' => $id ) + ( isset( $save['text'] ) ? $save['text']() : $save['fields'] ) );
 		if ( is_wp_error( $r ) ) {
 			return $r;
 		}
 		clean_post_cache( $id );
-		return ! $format::saved( $builder, get_post( $id ), $save ) ? self::bad( 'gam_save_failed', 'The page builder or another plugin changed the layout while it was being saved, so the page was put back as it was. Scripts, embeds or unusual HTML in the layout are the usual cause.', 422 ) : true;
+		return ! $format::saved( $builder, get_post( $id ), $save, $root ) ? self::bad( 'gam_save_failed', 'The page builder or another plugin changed the layout while it was being saved, so the page was put back as it was. Scripts, embeds or unusual HTML in the layout are the usual cause.', 422 ) : true;
 	}
 
 	/** After an undo or a copy, make the builder rebuild what it keeps about a page. */

@@ -18,10 +18,26 @@ class GAM_Content {
 		return $types;
 	}
 
+	/** Public types, and two that show up inside other pages: synced patterns, and the Elements of GeneratePress Premium. */
+	private static function all_types() {
+		$types = self::types();
+		foreach ( array( 'wp_block', 'gp_elements' ) as $type ) {
+			if ( post_type_exists( $type ) ) {
+				$types[ $type ] = get_post_type_object( $type );
+			}
+		}
+		return $types;
+	}
+
+	/** GeneratePress Premium shows the content of block Elements only. The others keep theirs in settings, which can hold PHP. */
+	private static function other_element( $post ) {
+		return $post && 'gp_elements' === $post->post_type && 'block' !== get_post_meta( $post->ID, '_generate_element_type', true );
+	}
+
 	/** @return WP_Post|WP_Error */
 	public static function find( $id ) {
 		$post = get_post( (int) $id );
-		if ( ! $post || ! isset( self::types()[ $post->post_type ] ) ) {
+		if ( ! $post || ! isset( self::all_types()[ $post->post_type ] ) ) {
 			return new WP_Error( 'gam_not_found', 'There is no page, post or other public content with this ID.', array( 'status' => 404 ) );
 		}
 		return $post;
@@ -43,7 +59,7 @@ class GAM_Content {
 
 	public static function list_types() {
 		$out = array();
-		foreach ( self::types() as $type ) {
+		foreach ( self::all_types() as $type ) {
 			$taxonomies = array();
 			foreach ( get_object_taxonomies( $type->name, 'objects' ) as $tax ) {
 				if ( $tax->public ) {
@@ -111,7 +127,7 @@ class GAM_Content {
 
 	public static function index( $p ) {
 		$type = isset( $p['type'] ) ? (string) $p['type'] : 'page';
-		if ( ! isset( self::types()[ $type ] ) ) {
+		if ( ! isset( self::all_types()[ $type ] ) ) {
 			return new WP_Error( 'gam_bad_type', 'Unknown content type. GET /types lists them.', array( 'status' => 400 ) );
 		}
 		$status = self::STATUSES;
@@ -236,6 +252,9 @@ class GAM_Content {
 			if ( $checked['normalized'] ) {
 				$notes[] = $f . ': stored in WordPress\'s own spelling of the same markup.';
 			}
+		}
+		if ( isset( $fields['post_content'] ) && self::other_element( $post ) ) {
+			return $fail( 'gam_builder_content', 'Only Elements of the kind "Block" show their content. Change this one in wp-admin, or its fields with an administrator access key (/content/' . $id . '/meta).', 409 );
 		}
 		if ( isset( $fields['post_content'] ) && $post ) {
 			$builder = GAM_Builders::of( $post );
@@ -367,15 +386,61 @@ class GAM_Content {
 	 * Insert or update through WordPress, so that revisions, hooks and SEO plugins all work.
 	 * HTML must already have gone through GAM_HTML::check().
 	 *
-	 * @param array $fields unslashed post fields; ID means update
+	 * @param array $fields  unslashed post fields; ID means update
+	 * @param bool  $trusted puts back what was there before
 	 * @return int|WP_Error
 	 */
-	public static function save( $fields ) {
+	public static function save( $fields, $trusted = false ) {
 		// WordPress would otherwise reset a template that the current theme does not know.
 		$fields['page_template'] = '';
-		return GAM_HTML::without_filters( function () use ( $fields ) {
-			return empty( $fields['ID'] ) ? wp_insert_post( wp_slash( $fields ), true ) : wp_update_post( wp_slash( $fields ), true );
-		} );
+		if ( ! empty( $fields['ID'] ) ) {
+			GAM_Trees::ready( $fields['ID'] );
+		}
+		$keep = ! empty( $fields['ID'] ) && isset( $fields['post_content'] ) && ( $trusted || self::same_dynamic_text( get_post( $fields['ID'] ), $fields['post_content'] ) );
+		if ( $keep ) {
+			add_filter( 'generateblocks_user_can_author_dynamic_data', '__return_true', 99 );
+		}
+		try {
+			return GAM_HTML::without_filters( function () use ( $fields ) {
+				return empty( $fields['ID'] ) ? wp_insert_post( wp_slash( $fields ), true ) : wp_update_post( wp_slash( $fields ), true );
+			} );
+		} finally {
+			if ( $keep ) {
+				remove_filter( 'generateblocks_user_can_author_dynamic_data', '__return_true', 99 );
+			}
+		}
+	}
+
+	/**
+	 * GenerateBlocks only lets trusted people write dynamic text such as {{post_title}}, because it can show
+	 * private data. It would also switch off all dynamic text on a page that an API key has changed. So this
+	 * tells it when a change adds none: what is there came from someone it trusted. New dynamic text is still
+	 * refused by GenerateBlocks itself.
+	 */
+	private static function same_dynamic_text( $post, $content ) {
+		$guard = 'GenerateBlocks_Dynamic_Tag_Security';
+		if ( ! $post || ! is_callable( array( $guard, 'post_has_untrusted_dynamic_content' ) ) || $guard::post_has_untrusted_dynamic_content( $post->ID ) ) {
+			return false;
+		}
+		$find = function ( $text ) {
+			$text = preg_replace_callback( '/\\\\u00([0-7][0-9a-f])/i', function ( $m ) {
+				return chr( hexdec( $m[1] ) ); // Blocks can spell any character of a setting this way.
+			}, $text );
+			$text = html_entity_decode( (string) $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			preg_match_all( '/\{\{.*?\}\}/s', $text, $m );
+			preg_match_all( '/<!--\s*wp:(?:block|generateblocks\/\S+)\s.*?-->/s', $text, $blocks );
+			$m[0] = array_merge( $m[0], array_filter( $blocks[0], function ( $block ) {
+				return preg_match( '/^<!--\s*wp:block\s|dynamic/i', $block );
+			} ) );
+			return array_merge( $m[0], array_fill( 0, substr_count( $text, '{{' ), '{{' ) );
+		};
+		$had = array_count_values( $find( $post->post_content ) );
+		foreach ( array_count_values( $find( $content ) ) as $piece => $count ) {
+			if ( $count > ( $had[ $piece ] ?? 0 ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static function apply_extras( $id, $prepared ) {
@@ -445,8 +510,11 @@ class GAM_Content {
 	/** @param array $base raw fields, meta (lists of values) and terms to start from, when copying */
 	public static function create( $p, $dry, $base = array() ) {
 		$type = isset( $p['type'] ) ? (string) $p['type'] : 'page';
-		if ( ! isset( self::types()[ $type ] ) ) {
+		if ( ! isset( self::all_types()[ $type ] ) ) {
 			return new WP_Error( 'gam_bad_type', 'Unknown content type. GET /types lists them.', array( 'status' => 400 ) );
+		}
+		if ( 'gp_elements' === $type ) {
+			return new WP_Error( 'gam_bad_type', 'Make a new Element in wp-admin, where you choose its kind and where it shows. Block Elements can be edited here after that.', array( 'status' => 409 ) );
 		}
 		$title = isset( $p['title'] ) && is_scalar( $p['title'] ) ? trim( (string) $p['title'] ) : '';
 		if ( '' === $title ) {
@@ -503,14 +571,14 @@ class GAM_Content {
 				if ( ! isset( $new['meta'][ $key ] ) ) {
 					delete_post_meta( $id, $key );
 					foreach ( $values as $value ) {
-						add_post_meta( $id, $key, wp_slash( $value ) );
+						add_post_meta( $id, $key, GAM_State::slash( GAM_Trees::unpack( $value ) ) );
 					}
 				}
 			}
 		} );
-		foreach ( array( '_elementor_data', '_elementor_page_settings' ) as $key ) {
-			if ( isset( $base['meta'][ $key ] ) && get_post_meta( $id, $key, false ) !== $base['meta'][ $key ] ) {
-				$new['notes'][] = 'Another plugin left out part of the Elementor content of the copy. Compare it with the original.';
+		foreach ( array_merge( array( '_elementor_data', '_elementor_page_settings', '_breakdance_data', '_oxygen_data', '_ct_builder_json', '_ct_builder_shortcodes' ), GAM_Trees::PACKED ) as $key ) {
+			if ( isset( $base['meta'][ $key ] ) && GAM_State::packed( $key, get_post_meta( $id, $key, false ) ) !== $base['meta'][ $key ] ) {
+				$new['notes'][] = 'Another plugin left out part of the page builder content of the copy. Compare it with the original.';
 			}
 		}
 		if ( isset( $base['meta']['_elementor_data'] ) ) {
@@ -521,6 +589,9 @@ class GAM_Content {
 		if ( $base ) {
 			GAM_Builders::clear_cache( $id );
 			GAM_Divi::clear_cache( $id );
+			if ( 'bricks' === GAM_Builders::of( $id ) ) {
+				self::save( array( 'ID' => $id ) ); // Bricks makes a page's CSS when it is saved.
+			}
 			GAM_Layouts::refresh( $id );
 		}
 		$change = GAM_Changes::created( 'content.create', 'post', $id, $type . ' "' . $title . '" (' . $new['fields']['post_status'] . ')' );

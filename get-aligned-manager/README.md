@@ -17,7 +17,7 @@ Keys made before version 1.1.0 are blog keys and stay blog keys. An update never
 | Create blog posts, upload images, purge the cache | Yes | Yes |
 | Change posts and images | Only ones the API created | Any |
 | Pages and other content types: create, edit, schedule, trash, restore | No | Yes |
-| Elementor, Divi, WPBakery and Avada pages | No | Yes. See [Page builders](#page-builders). Pages made with other builders are recognised and protected |
+| Pages made with Elementor, Divi, Beaver Builder, WPBakery, Avada, Bricks, Oxygen or Breakdance | No | Yes, but most of these are tested with sample data only. See [Page builders](#page-builders). Pages made with other builders are recognised and protected |
 | Divi Theme Builder | No | Yes |
 | Divi global colors, variables, fonts and presets | No | Yes (Divi 5) |
 | Menus, categories and tags | Assign categories and tags to its own posts | Create and edit |
@@ -207,8 +207,9 @@ All of these answer **403** to a blog key, and to every key while **Allow full s
 | `PATCH /content/{id}/elementor` | Change single elements with `edits`, or replace `data` or `page_settings`. `convert: true` turns a normal page into an Elementor page |
 | `GET /content/{id}/divi` | Divi 5 layout: an outline with the path of every block, and the block markup. `path=0.1.0` for one block, `outline_only=1` |
 | `PATCH /content/{id}/divi` | Change a Divi 5 layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page |
-| `GET /content/{id}/layout` | Layout of a page made with Divi 4, WPBakery or Avada: an outline with paths, and the content. `path=0.1.0` for one element, `text=` to search, `outline_only=1` |
-| `PATCH /content/{id}/layout` | Change such a layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page |
+| `GET /content/{id}/layout` | Layout of a page made with Divi 4, WPBakery, Avada, Beaver Builder, Bricks, Oxygen or Breakdance: an outline with paths, and the content. `path=0.1.0` for one element, `text=` to search, `outline_only=1` |
+| `PATCH /content/{id}/layout` | Change such a layout: `edits`, or `content` for the whole layout. `convert: true` replaces the content of a normal page; name the `builder` if there are several |
+| `GET /layouts` | Headers, footers, templates and library items of page builders. Change them with the routes above |
 | `GET /divi/modules` | The Divi modules on this site |
 | `GET /divi/design`, `PATCH /divi/design` | Divi `colors`, `variables`, `theme_colors`, `theme_fonts`, `presets`. `full=1` shows presets with all their settings |
 | `GET /divi/templates`, `POST /divi/templates`, `PATCH /divi/templates/{id}` | Theme Builder templates: `title`, `default`, `enabled`, `use_on`, `exclude_from`, `header`, `body`, `footer` |
@@ -281,7 +282,13 @@ These answer **403** to every other key, and while **Allow full administrator ac
 | Divi 4, Theme Builder included | Read and write | **With sample data only** |
 | WPBakery | Read and write, except grids, which only WPBakery itself can change | **With sample data only** |
 | Avada | Read and write, except square brackets in settings | **With sample data only** |
-| All others | Recognised and protected; the title, SEO and other fields can be changed | Read-only |
+| Beaver Builder | Read and write | With the real builder (free version 2.12). Its paid extras, such as Beaver Themer, are not tested |
+| Bricks 2.4 or later | Read and write, except code, queries in PHP and components | **With sample data only** |
+| Oxygen (4 and 6) and Breakdance | Read and write, except code | **With sample data only** |
+| Block editor, Site Editor and GenerateBlocks | Read and write through `/content` and `/design/templates` | With the real editor's format and the real GenerateBlocks 2.5 |
+| GeneratePress Premium Elements | Block Elements: read and write through `/content` (type `gp_elements`). Other kinds: read only | **With sample data only** |
+| Classic editor and classic themes | Pages, menus and extra CSS. Widgets and the Customizer need administrator access | With real WordPress and classic themes |
+| All others, such as SiteOrigin, Brizy and Thrive | Recognised and protected; the title, SEO and other fields can be changed | Read-only |
 
 A normal content edit never overwrites a builder page.
 
@@ -338,6 +345,23 @@ A normal content edit never overwrites a builder page.
 - A shared (global) Divi item can't be changed on one page. The error names the library item to edit instead.
 - Undo also brings back what the builder keeps outside the layout, such as WPBakery's design options.
 
+**Beaver Builder, Bricks, Oxygen and Breakdance.** The same route and the same edits, but elements are objects instead of shortcodes:
+
+```json
+{ "edits": [
+  { "op": "set", "path": "0.0.0.0", "type": "heading", "settings": { "heading": "Plumber in Boulder" } },
+  { "op": "insert", "parent": "0.0.0", "data": { "type": "rich-text", "settings": { "text": "<p>Call us today.</p>" } } }
+] }
+```
+
+- An element is `{"type", "settings", "children"}`. Read a similar one first (`path=0.0.0.0`) and copy how its settings are written. `set` keeps the settings you don't send; `null` removes one.
+- `content` is a list of elements. Keep the `id` of those that were already there.
+- Saving goes through the builder's own functions. If those are missing, for example in an older Bricks, pages can only be read.
+- Code these builders run (PHP, their code elements, `{echo:…}` and similar) can only be changed in the builder itself, whatever the switches say.
+- Beaver Builder: an edit is refused while the page has unpublished changes in the builder. `discard_draft: true` drops those.
+
+**Blocks.** Content is stored exactly as sent. Use `replace` to change a text without touching the rest. Synced patterns are content of the type `wp_block`. GenerateBlocks doesn't let access keys add new dynamic text such as `{{post_title}}`, because it can show private data. Existing dynamic text keeps working when you change something else on the page.
+
 ### Errors
 
 Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. Common ones:
@@ -384,14 +408,15 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (PHP 8.3 and 7.4, MariaDB):
 
 - the 52 original checks for blog keys;
-- 62 checks for Divi 4, WPBakery and Avada, **with sample data and stand-ins**;
+- 62 checks for Divi 4, WPBakery and Avada, and 83 for Bricks, Oxygen, Breakdance and GeneratePress Elements, **with sample data and stand-ins**;
+- 39 checks with the real Beaver Builder (free version), GeneratePress and GenerateBlocks, on WordPress 7.2;
 - 58 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
 - 45 checks on a site with real plugins (Elementor 4.4.5 and 4.4.6, ElementsKit Lite, Advanced Custom Fields, Custom Post Type UI, Yoast SEO 29.1, Redirection and OceanWP with a child theme), on WordPress 7.2;
 - 137 checks for administrator access: both switches, other keys refused on every route, the confirmation, the last administrator, hidden passwords, unsafe zip files, and a plugin that attacks the keys and switches;
-- 397 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
+- 398 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
 - the update from 1.0.1 through WordPress's own background updater: plugin stays active, settings are kept, old keys stay blog keys;
 - a real minor WordPress update (7.1.4 to 7.1.5), and editing pages in real Elementor (3.35).
 
 The suites use a stand-in for WordPress.org. Installing and updating a plugin, and installing a theme, from the real WordPress.org was checked separately.
 
-Not tested: SiteGround or other live hosting, Elementor Pro, Rank Math with full access keys, real Divi, and the other page builders.
+Not tested: SiteGround or other live hosting, Elementor Pro, Rank Math with full access keys, and the real Divi, WPBakery, Avada, Bricks, Oxygen, Breakdance and GeneratePress Premium, which are paid.

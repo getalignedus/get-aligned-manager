@@ -14,11 +14,13 @@ Options: `make-site.sh WORK_DIR [PORT] [WORDPRESS_VERSION] [PLUGIN_FOLDER]`. Set
 |---|---|---|
 | `test_api.py` | 52: everything a blog key can do. Always uses port 8089 | default |
 | `test_admin_access.py` | 137: administrator access | default |
-| `test_full_access.py` | 145: levels, blog keys refused on every full route, switches, log, wp-admin screen, uninstall | default |
+| `test_full_access.py` | 146: levels, blog keys refused on every full route, switches, log, wp-admin screen, uninstall | default |
 | `test_full_content.py` | 154: pages, Elementor data, media, terms, menus, CSS, settings, block themes, undo | default |
 | `test_full_extensions.py` | 98: plugins, themes, theme files, path tricks, rollback | default |
 | `test_divi.py` | 58: Divi 5 pages, Theme Builder and global design, with a stand-in for Divi | default |
 | `test_layouts.py` | 62: Divi 4, WPBakery and Avada pages, with stand-ins | default |
+| `test_trees.py` | 83: Bricks, Oxygen, Breakdance and GeneratePress Elements, with stand-ins | default |
+| `test_site_beaver.py` | 39: the real Beaver Builder (free version), GeneratePress and GenerateBlocks | `beaver-builder-lite-version` and `generateblocks` copied into `wp-content/plugins`, and `generatepress` into `wp-content/themes` |
 | `test_upgrade.py` | 19: update from an older release by WordPress's background updater | made with the old plugin |
 | `test_core.py FOLDER` | 5: a real minor WordPress update | an older WordPress, e.g. 7.1.4 |
 | `test_elementor.py` | 11: real Elementor 3 | Elementor installed and active |
@@ -46,4 +48,4 @@ mkdir -p ~/gam-old && git archive v1.0.1 get-aligned-manager | tar -x -C ~/gam-o
 
 PHP 7.4's built-in web server sometimes leaves requests waiting until they time out, which makes the extensions suite fail. Put the site behind a real web server (for example lighttpd with php-cgi) to test PHP 7.4.
 
-`fixtures/gam-test-builders.php` does the same for WPBakery and Avada, and `gam-test-divi.php` also plays Divi 4.
+`fixtures/gam-test-builders.php` does the same for WPBakery and Avada, and `gam-test-divi.php` also plays Divi 4. `fixtures/gam-test-trees.php` stands in for Bricks, Oxygen and Breakdance.

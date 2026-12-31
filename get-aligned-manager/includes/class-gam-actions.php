@@ -42,7 +42,8 @@ class GAM_Actions {
 
 			'divi.read'         => array( 'GET', '/content' . $id . '/divi', array( 'GAM_Divi', 'read' ), 'Divi 5 layout of a page, Theme Builder layout or library item: outline and block markup (path for one block, outline_only)', 'content' ),
 			'divi.update'       => array( 'PATCH', '/content' . $id . '/divi', array( 'GAM_Divi', 'write' ), 'Change a Divi 5 layout: edits (set, insert, replace, remove, move, copy), or content for the whole layout (convert)', 'content' ),
-			'layout.read'       => array( 'GET', '/content' . $id . '/layout', array( 'GAM_Layouts', 'read' ), 'Layout of a page made with Divi 4, WPBakery or Avada: outline and content (path for one element, text to search, outline_only)', 'content' ),
+			'layout.list'       => array( 'GET', '/layouts', array( 'GAM_Layouts', 'parts' ), 'Headers, footers, templates and library items of page builders; change them with /content/{id}/layout or /divi', 'content' ),
+			'layout.read'       => array( 'GET', '/content' . $id . '/layout', array( 'GAM_Layouts', 'read' ), 'Layout of a page made with Divi 4, WPBakery, Avada, Beaver Builder, Bricks, Oxygen or Breakdance: outline and content (path for one element, text to search, outline_only)', 'content' ),
 			'layout.update'     => array( 'PATCH', '/content' . $id . '/layout', array( 'GAM_Layouts', 'write' ), 'Change such a layout: edits (set, replace_text, insert, replace, copy, move, remove), or content for the whole layout (convert)', 'content' ),
 			'divi.modules'      => array( 'GET', '/divi/modules', array( 'GAM_Divi', 'modules' ), 'Divi modules on this site' ),
 			'divi.design'       => array( 'GET', '/divi/design', array( 'GAM_Divi', 'read_design' ), 'Divi global colors, variables, theme colors and fonts, presets (full)', $design ),

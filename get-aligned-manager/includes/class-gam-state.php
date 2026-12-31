@@ -18,6 +18,10 @@ class GAM_State {
 		'_elementor_data_last_editor', // After _elementor_data, because Elementor changes it when that is saved.
 		'_et_pb_use_builder', '_et_pb_use_divi_5', '_et_pb_page_layout',
 		'_wpb_vc_js_status', '_wpb_shortcodes_custom_css', '_wpb_shortcodes_default_css', 'fusion_builder_status',
+		'_fl_builder_enabled', '_fl_builder_data', '_fl_builder_draft', '_fl_builder_data_settings', '_fl_builder_draft_settings',
+		'_bricks_page_content_2', '_bricks_page_header_2', '_bricks_page_footer_2', '_bricks_page_settings', '_bricks_editor_mode', '_bricks_template_type',
+		'_breakdance_data', '_oxygen_data', '_ct_builder_json', '_ct_builder_shortcodes', '_ct_other_template', '_ct_page_settings',
+		'_generateblocks_untrusted_dynamic_content',
 		'_et_default', '_et_enabled', '_et_use_on', '_et_exclude_from',
 		'_et_header_layout_id', '_et_header_layout_enabled', '_et_body_layout_id', '_et_body_layout_enabled', '_et_footer_layout_id', '_et_footer_layout_enabled',
 	);
@@ -108,12 +112,14 @@ class GAM_State {
 		} elseif ( 'post' === $kind && isset( $state['fields']['post_content'] ) ) {
 			$state['fields']['post_content'] = GAM_Shortcodes::texts( $state['fields']['post_content'] );
 		}
-		if ( 'post' === $kind && isset( $state['meta']['_elementor_data'] ) ) {
-			foreach ( $state['meta']['_elementor_data'] as $i => $json ) {
-				$data = is_string( $json ) ? json_decode( $json, true ) : null;
-				if ( null !== $data ) {
-					$state['meta']['_elementor_data'][ $i ] = $data;
+		foreach ( 'post' === $kind && isset( $state['meta'] ) ? $state['meta'] : array() as $key => $values ) {
+			foreach ( $values as $i => $value ) {
+				$value = json_decode( (string) wp_json_encode( GAM_Trees::unpack( $value ) ), true );
+				$data  = in_array( $key, array( '_elementor_data', '_breakdance_data', '_oxygen_data', '_ct_builder_json' ), true ) && is_string( $value ) ? json_decode( $value, true ) : null;
+				if ( isset( $data['tree_json_string'] ) && is_string( $data['tree_json_string'] ) ) {
+					$data = json_decode( $data['tree_json_string'], true );
 				}
+				$state['meta'][ $key ][ $i ] = null === $data ? $value : $data;
 			}
 		}
 		return is_array( $state ) ? $state : array();
@@ -171,6 +177,20 @@ class GAM_State {
 		return new WP_Error( 'gam_bad_state', 'Unknown kind of change.', array( 'status' => 500 ) );
 	}
 
+	/** All values of one meta key, in a form that survives JSON. */
+	public static function packed( $key, $values ) {
+		return array_map( function ( $value ) use ( $key ) {
+			return GAM_Trees::pack( $key, $value );
+		}, $values );
+	}
+
+	/** wp_slash() for values with objects in them too. */
+	public static function slash( $value ) {
+		return is_array( $value ) || $value instanceof stdClass ? map_deep( $value, function ( $v ) {
+			return is_string( $v ) ? wp_slash( $v ) : $v;
+		} ) : wp_slash( $value );
+	}
+
 	private static function capture_post( $id ) {
 		clean_post_cache( $id );
 		$post = get_post( $id );
@@ -188,7 +208,7 @@ class GAM_State {
 		foreach ( self::META_KEYS as $key ) {
 			$values = get_post_meta( $id, $key, false );
 			if ( $values ) {
-				$out['meta'][ $key ] = $values;
+				$out['meta'][ $key ] = self::packed( $key, $values );
 			}
 		}
 		foreach ( get_object_taxonomies( $post->post_type ) as $tax ) {
@@ -255,10 +275,10 @@ class GAM_State {
 		$put_meta = function () use ( $id, $state ) {
 			foreach ( self::META_KEYS as $key ) {
 				$want = $state['meta'][ $key ] ?? array();
-				if ( get_post_meta( $id, $key, false ) !== $want ) {
+				if ( self::packed( $key, get_post_meta( $id, $key, false ) ) !== $want ) {
 					delete_post_meta( $id, $key );
 					foreach ( $want as $value ) {
-						add_post_meta( $id, $key, wp_slash( $value ) );
+						add_post_meta( $id, $key, self::slash( GAM_Trees::unpack( $value ) ) );
 					}
 				}
 			}
@@ -272,7 +292,7 @@ class GAM_State {
 		$fields              = array_intersect_key( $state['fields'], array_flip( self::POST_FIELDS ) );
 		$fields['ID']        = $id;
 		$fields['edit_date'] = true;
-		$r                   = GAM_Content::save( $fields );
+		$r                   = GAM_Content::save( $fields, empty( $state['meta']['_generateblocks_untrusted_dynamic_content'] ) );
 		if ( is_wp_error( $r ) ) {
 			return $r;
 		}
@@ -285,7 +305,7 @@ class GAM_State {
 			clean_post_cache( $id );
 		}
 		foreach ( self::META_KEYS as $key ) {
-			if ( get_post_meta( $id, $key, false ) !== ( $state['meta'][ $key ] ?? array() ) ) {
+			if ( self::packed( $key, get_post_meta( $id, $key, false ) ) !== ( $state['meta'][ $key ] ?? array() ) ) {
 				return new WP_Error( 'gam_undo_incomplete', 'Not everything could be put back: "' . $key . '" is different from before. Check this item, and use its revisions in wp-admin if needed.', array( 'status' => 500 ) );
 			}
 		}

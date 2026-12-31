@@ -28,14 +28,15 @@ class GAM_Builders {
 
 	/** Builders active on this site. */
 	public static function active() {
+		$six   = defined( '__BREAKDANCE_VERSION' ) && defined( 'BREAKDANCE_MODE' ) && 'oxygen' === BREAKDANCE_MODE; // Oxygen 6 is built on Breakdance.
 		$found = array(
 			'elementor'  => defined( 'ELEMENTOR_VERSION' ) ? ELEMENTOR_VERSION : '',
 			'divi'       => defined( 'ET_BUILDER_VERSION' ) ? ET_BUILDER_VERSION : ( in_array( get_template(), array( 'Divi', 'Extra' ), true ) ? wp_get_theme( get_template() )->get( 'Version' ) : '' ),
 			'wpbakery'   => defined( 'WPB_VC_VERSION' ) ? WPB_VC_VERSION : '',
 			'beaver'     => defined( 'FL_BUILDER_VERSION' ) ? FL_BUILDER_VERSION : '',
 			'bricks'     => defined( 'BRICKS_VERSION' ) ? BRICKS_VERSION : '',
-			'oxygen'     => defined( 'CT_VERSION' ) ? CT_VERSION : '',
-			'breakdance' => defined( '__BREAKDANCE_VERSION' ) ? constant( '__BREAKDANCE_VERSION' ) : '',
+			'oxygen'     => defined( 'CT_VERSION' ) ? CT_VERSION : ( $six ? constant( '__BREAKDANCE_VERSION' ) : '' ),
+			'breakdance' => defined( '__BREAKDANCE_VERSION' ) && ! $six ? constant( '__BREAKDANCE_VERSION' ) : '',
 			'siteorigin' => defined( 'SITEORIGIN_PANELS_VERSION' ) ? SITEORIGIN_PANELS_VERSION : '',
 			'brizy'      => defined( 'BRIZY_VERSION' ) ? BRIZY_VERSION : '',
 			'avada'      => defined( 'FUSION_BUILDER_VERSION' ) ? FUSION_BUILDER_VERSION : '',
@@ -48,7 +49,7 @@ class GAM_Builders {
 				'name'     => self::NAMES[ $id ],
 				'version'  => (string) $version,
 				'editable' => 'elementor' === $id || ( 'divi' === $id && GAM_Divi::active() ) || GAM_Layouts::editable( $id ), // Content of the others can only be edited in the builder itself.
-				'tested'   => 'elementor' === $id ? 'with the real builder' : ( ( 'divi' === $id && GAM_Divi::active() ) || GAM_Layouts::editable( $id ) ? 'with sample data only' : 'read-only' ),
+				'tested'   => 'elementor' === $id || ( 'beaver' === $id && GAM_Layouts::editable( $id ) ) ? 'with the real builder' : ( ( 'divi' === $id && GAM_Divi::active() ) || GAM_Layouts::editable( $id ) ? 'with sample data only' : 'read-only' ),
 				'route'    => 'elementor' === $id ? '/content/{id}/elementor' : ( 'divi' === $id && GAM_Divi::active() ? '/content/{id}/divi' : ( GAM_Layouts::editable( $id ) ? '/content/{id}/layout' : null ) ),
 			);
 		}
@@ -70,10 +71,10 @@ class GAM_Builders {
 		if ( get_post_meta( $post->ID, '_fl_builder_enabled', true ) ) {
 			return 'beaver';
 		}
-		if ( $has( '_bricks_page_content_2' ) && 'wordpress' !== get_post_meta( $post->ID, '_bricks_editor_mode', true ) ) {
+		if ( ( $has( '_bricks_page_content_2' ) || $has( '_bricks_page_header_2' ) || $has( '_bricks_page_footer_2' ) ) && 'wordpress' !== get_post_meta( $post->ID, '_bricks_editor_mode', true ) ) {
 			return 'bricks';
 		}
-		if ( $has( 'ct_builder_shortcodes' ) || $has( '_ct_builder_shortcodes' ) || $has( 'ct_builder_json' ) || $has( '_ct_builder_json' ) ) {
+		if ( $has( 'ct_builder_shortcodes' ) || $has( '_ct_builder_shortcodes' ) || $has( 'ct_builder_json' ) || $has( '_ct_builder_json' ) || $has( '_oxygen_data' ) ) {
 			return 'oxygen';
 		}
 		if ( $has( '_breakdance_data' ) || $has( 'breakdance_data' ) ) {
@@ -288,7 +289,7 @@ class GAM_Builders {
 	}
 
 	/** Encode in the same style as the current data, so that untouched elements stay the same to the letter. */
-	private static function encode_like( $data, $raw ) {
+	public static function encode_like( $data, $raw ) {
 		foreach ( array( 0, JSON_PRESERVE_ZERO_FRACTION, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) as $flags ) {
 			if ( is_string( $raw ) && wp_json_encode( json_decode( $raw ), $flags ) === $raw ) {
 				return wp_json_encode( $data, $flags );
