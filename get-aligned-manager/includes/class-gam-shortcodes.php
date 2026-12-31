@@ -514,34 +514,49 @@ class GAM_Shortcodes {
 	/** Every piece of text in a layout, also as it reads once unpacked. */
 	public static function strings( $root ) {
 		$out = array();
-		foreach ( GAM_Layouts::flat( $root->children ) as $n ) {
-			$values = null === $n->type ? array( $n->text ) : array_values( self::attrs( $n ) );
-			if ( $n->type && self::packed( $n ) ) {
-				$values[] = self::content( $n );
+		foreach ( self::with_owners( $root ) as $n ) {
+			$values = null === $n->type ? array( self::TEXT => $n->text ) : self::attrs( $n );
+			$type   = null === $n->type ? $n->owner : $n->type;
+			foreach ( $values as $name => $value ) {
+				$out[] = array( $type => array( $name => array_merge( array( $value ), self::views( $value ) ) ) );
 			}
-			foreach ( $values as $value ) {
-				$out[] = $value;
-				$out   = array_merge( $out, self::views( $value ) );
+			if ( $n->type && self::packed( $n ) ) {
+				$value = self::content( $n );
+				$out[] = array( $type => array( self::TEXT => array_merge( array( $value ), self::views( $value ) ) ) );
 			}
 		}
 		return $out;
+	}
+
+	const TEXT = '(text)'; // Stands for the text in an element, next to the names of its settings.
+
+	/** All nodes, with the type of the element that each text is in. */
+	private static function with_owners( $root ) {
+		$all = GAM_Layouts::flat( $root->children );
+		foreach ( $all as $n ) {
+			$n->owner = $n->owner ?? '';
+			foreach ( $n->type ? $n->children : array() as $child ) {
+				$child->owner = $n->type;
+			}
+		}
+		return $all;
 	}
 
 	/** The same for text that may hold shortcodes. */
 	public static function texts( $content ) {
 		$family = self::family( $content );
 		$root   = $family ? self::parse( $content, self::blank( $family ) ) : null;
-		return $root && ! is_wp_error( $root ) ? self::strings( $root ) : array( $content );
+		return $root && ! is_wp_error( $root ) ? self::strings( $root ) : array( array( '' => array( self::TEXT => array( $content ) ) ) );
 	}
 
 	/** Check a value and everything hidden in it. */
-	private static function clean( $value, &$context, $at ) {
-		$clean = GAM_Builders::clean_strings( $value, $context, $at );
-		if ( is_wp_error( $clean ) || isset( $context['known'][ $value ] ) || GAM_Settings::get( 'allow_scripts' ) ) {
+	private static function clean( $value, &$context, $at, $place ) {
+		$clean = GAM_Builders::clean_strings( $value, $context, $at, $place );
+		if ( is_wp_error( $clean ) || GAM_Builders::known( $context, $value, $place ) || GAM_Settings::get( 'allow_scripts' ) || GAM_HTML::safe_svg_address( $value ) ) {
 			return $clean;
 		}
 		foreach ( self::views( $value ) as $view ) {
-			$r = GAM_Builders::clean_strings( $view, $context, $at );
+			$r = GAM_Builders::clean_strings( $view, $context, $at, $place );
 			if ( is_wp_error( $r ) || $r !== $view ) {
 				return is_wp_error( $r ) ? $r : self::bad( 'gam_unsafe_html', $at . ': write the markup in this value in a plainer way (quoted attributes, no odd characters).', 422 );
 			}
@@ -552,9 +567,9 @@ class GAM_Shortcodes {
 	/** @return array|WP_Error notes */
 	public static function finish( $family, $root, &$context ) {
 		$notes = array();
-		foreach ( GAM_Layouts::flat( $root->children ) as $n ) {
+		foreach ( self::with_owners( $root ) as $n ) {
 			if ( null === $n->type ) {
-				$r = '' === trim( $n->text ) ? $n->text : self::clean( $n->text, $context, 'text' );
+				$r = '' === trim( $n->text ) ? $n->text : self::clean( $n->text, $context, $n->owner ? $n->owner . ' text' : 'text', GAM_Builders::place( $n->owner, self::TEXT, 0 ) );
 				if ( is_wp_error( $r ) ) {
 					return $r;
 				}
@@ -562,11 +577,12 @@ class GAM_Shortcodes {
 				continue;
 			}
 			foreach ( self::attrs( $n ) as $name => $value ) {
-				$at = $n->type . '.' . $name;
-				if ( preg_match( '/onclick|^on[a-z]+$/', $name ) && ! in_array( $value, array( '', 'true', 'false', 'yes', 'no', 'on', 'off' ), true ) && ! isset( $context['known'][ $value ] ) && ! GAM_Settings::get( 'allow_scripts' ) ) {
+				$at    = $n->type . '.' . $name;
+				$place = GAM_Builders::place( $n->type, $name, 0 );
+				if ( preg_match( '/onclick|^on[a-z]+$/', $name ) && ! in_array( $value, array( '', 'true', 'false', 'yes', 'no', 'on', 'off' ), true ) && ! GAM_Builders::known( $context, $value, $place ) && ! GAM_Settings::get( 'allow_scripts' ) ) {
 					return self::bad( 'gam_unsafe_html', $at . ': script code is not allowed.', 422 );
 				}
-				$r = self::clean( $value, $context, $at );
+				$r = self::clean( $value, $context, $at, $place );
 				$r = is_wp_error( $r ) || $r === $value ? $r : self::set_attr( $n, $name, $r );
 				if ( is_wp_error( $r ) ) {
 					return $r;

@@ -641,21 +641,21 @@ class GAM_Trees {
 		return array_unique( $out );
 	}
 
-	/** Every piece of text in a layout, which is allowed to stay. */
+	/** The settings in a layout, by the type of element. Their text is allowed to stay. */
 	public static function strings( $root ) {
 		$out = array();
 		foreach ( GAM_Layouts::flat( array_merge( $root->children, $root->loose ) ) as $n ) {
-			$out = array_merge( $out, self::own_text( $n ) );
+			$out[] = array( $n->type => $n->settings );
 		}
 		return $out;
 	}
 
 	/** Settings that would run as code, compared with what was there. */
-	private static function code( $node, $new, $old, $key, $path, $known ) {
+	private static function code( $node, $new, $old, $key, $path, $context, $place ) {
 		if ( is_array( $new ) || $new instanceof stdClass ) {
 			foreach ( (array) $new as $k => $v ) {
 				$before = is_array( $old ) || $old instanceof stdClass ? ( (array) $old )[ $k ] ?? null : null;
-				$error  = self::code( $node, $v, $before, is_int( $k ) ? $key : (string) $k, $path . '.' . $k, $known );
+				$error  = self::code( $node, $v, $before, is_int( $k ) ? $key : (string) $k, $path . '.' . $k, $context, GAM_Builders::step( $place, $k ) );
 				if ( $error ) {
 					return $error;
 				}
@@ -684,7 +684,7 @@ class GAM_Trees {
 			'classic' => '/phpfunction|\[\s*oxygen\b[^\]]*custom_|\[\s*(?:ct_|oxy[_-])/i',
 			'tree'    => '/_dynamic\b.*php/is',
 		);
-		if ( isset( $runs[ $node->kind ] ) && ! isset( $known[ $text ] ) && ( preg_match( $runs[ $node->kind ], $text ) || ( false !== stripos( $path, 'dynamic' ) && false !== stripos( $text, 'php' ) ) ) ) {
+		if ( isset( $runs[ $node->kind ] ) && ! GAM_Builders::known( $context, $text, $place ) && ( preg_match( $runs[ $node->kind ], $text ) || ( false !== stripos( $path, 'dynamic' ) && false !== stripos( $text, 'php' ) ) ) ) {
 			return $never;
 		}
 		if ( $script && preg_match( '/tag$|^tag|element/i', $key ) && preg_match( '#^[\s</]*(?:script|style|iframe|object|embed|link|meta|base)\b|[<>"\'=]#i', $text ) ) {
@@ -701,13 +701,11 @@ class GAM_Trees {
 			}
 			$old   = self::restore_snapshot( $n->was ?? ( $n->base ?? null ) );
 			$at    = $n->type;
-			$error = self::code( $n, $n->settings, $old, '', $at, $context['known'] );
+			$error = self::code( $n, $n->settings, $old, '', $at, $context, GAM_Builders::place( $at ) );
 			if ( $error ) {
 				return $error;
 			}
-			foreach ( self::strings_in( $old ) as $text ) {
-				$context['known'][ $text ] = true; // The builder's own default texts.
-			}
+			GAM_Builders::learn( $context, $old, GAM_Builders::place( $at ) ); // The builder's own default texts.
 			$clean = GAM_Builders::clean_strings( $n->settings, $context, $at );
 			if ( is_wp_error( $clean ) ) {
 				return $clean;

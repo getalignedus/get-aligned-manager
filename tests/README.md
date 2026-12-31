@@ -17,14 +17,14 @@ Options: `make-site.sh WORK_DIR [PORT] [WORDPRESS_VERSION] [PLUGIN_FOLDER]`. Set
 | `test_full_access.py` | 146: levels, blog keys refused on every full route, switches, log, wp-admin screen, uninstall | default |
 | `test_full_content.py` | 155: pages, Elementor data, media, terms, menus, CSS, settings, block themes, undo | default |
 | `test_full_extensions.py` | 98: plugins, themes, theme files, path tricks, rollback | default |
-| `test_divi.py` | 74: Divi 5 pages, Theme Builder and global design, with a stand-in for Divi | default |
-| `test_layouts.py` | 62: Divi 4, WPBakery and Avada pages, with stand-ins | default |
-| `test_trees.py` | 83: Bricks, Oxygen, Breakdance and GeneratePress Elements, with stand-ins | default |
-| `test_site_beaver.py` | 39: the real Beaver Builder (free version), GeneratePress and GenerateBlocks | `beaver-builder-lite-version` and `generateblocks` copied into `wp-content/plugins`, and `generatepress` into `wp-content/themes` |
+| `test_divi.py` | 80: Divi 5 pages, Theme Builder and global design, with a stand-in for Divi | default |
+| `test_layouts.py` | 68: Divi 4, WPBakery and Avada pages, with stand-ins | default |
+| `test_trees.py` | 96: Bricks, Oxygen, Breakdance and GeneratePress Elements, with stand-ins | default |
+| `test_site_beaver.py` | 41: the real Beaver Builder (free version), GeneratePress and GenerateBlocks | `beaver-builder-lite-version` and `generateblocks` copied into `wp-content/plugins`, and `generatepress` into `wp-content/themes` |
 | `test_upgrade.py` | 19: update from an older release by WordPress's background updater | made with the old plugin |
 | `test_core.py FOLDER` | 5: a real minor WordPress update | an older WordPress, e.g. 7.1.4 |
 | `test_elementor.py` | 11: real Elementor 3 | Elementor installed and active |
-| `test_site_elementor.py` | 45: a site with real plugins. Blog posts, copied city pages, and single Elementor elements | `elementor` (4.x), `advanced-custom-fields`, `custom-post-type-ui` and `wordpress-seo` copied into `wp-content/plugins`. Optional: `elementskit-lite`, `redirection` and the `oceanwp` theme |
+| `test_site_elementor.py` | 52: a site with real plugins. Blog posts, copied city pages, and single Elementor elements | `elementor` (4.x), `advanced-custom-fields`, `custom-post-type-ui` and `wordpress-seo` copied into `wp-content/plugins`. Optional: `elementskit-lite`, `redirection` and the `oceanwp` theme |
 
 The suites are independent, so give each one its own port and run them side by side:
 

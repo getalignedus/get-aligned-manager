@@ -112,7 +112,7 @@ class GAM_Fields {
 				return $bad( 'gam_bad_field', '"' . $name . '" must be one of: ' . implode( ', ', array_keys( $acf[ $name ]['choices'] ) ) . '.' );
 			}
 		}
-		$context = GAM_Builders::context( self::capture( $target ) );
+		$context = GAM_Builders::context( wp_list_pluck( self::capture( $target ), 'value' ), 'fields' );
 		$fields  = GAM_Builders::clean_strings( $fields, $context, 'fields' );
 		if ( is_wp_error( $fields ) ) {
 			return $fields;

@@ -256,7 +256,10 @@ class GAM_Layouts {
 			return self::bad( 'gam_missing_fields', 'Send content (the whole layout) or edits (a list of changes).' );
 		}
 		$known   = $format::problems( $builder, $before );
-		$context = GAM_Builders::context( $format::strings( $before ) );
+		$context = GAM_Builders::context();
+		foreach ( $format::strings( $before ) as $piece ) {
+			GAM_Builders::learn( $context, reset( $piece ), GAM_Builders::place( key( $piece ) ) );
+		}
 		if ( $has ) {
 			$nodes = $format::sent( $builder, $p['content'], $before, true );
 			if ( is_wp_error( $nodes ) ) {

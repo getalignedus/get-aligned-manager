@@ -35,6 +35,19 @@ def status(name):
     return ([b for b in call("GET", "/status")[1]["page_builders"] if b["id"] == name] or [{}])[0]
 
 
+SVG = "data:image/svg+xml;base64," + b64('<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>')
+
+
+def tricky(i, key, label, cases):
+    """The first edit is harmless; the second would turn the same text into code."""
+    for what, (first, then) in cases.items():
+        s, one = edit(i, first)
+        was = raw(i, key)
+        s2, r2 = edit(i, then)
+        check(f"{label}: refuse {what}", s == 200 and s2 == 422 and code(r2) in ("gam_unsafe_html", "gam_code_setting") and raw(i, key) == was, (one, r2))
+        undo(one)
+
+
 def refusals(i, key, label, cases):
     was = raw(i, key)
     for what, (e, want) in cases.items():
@@ -99,6 +112,17 @@ refusals(pid, KEY, "Bricks", {
     "what Bricks refuses": ({"op": "set", "path": "0.0.0", "settings": {"text": "Refuse me"}}, "gam_builder_refused"),
     "a save that loses an element, and put it back": ({"op": "set", "path": "0.0.0", "settings": {"text": "Break me"}}, "gam_save_failed"),
 })
+h = lambda **x: {"op": "set", "path": "0.0.0", "settings": x}
+tricky(pid, KEY, "Bricks", {
+    "a picture on the page as a link": (h(image={"url": SVG}), h(link={"type": "external", "url": SVG})),
+    "a heading's text as an attribute": (h(text="onclick"), h(_attributes=[{"name": "onclick", "value": "x()"}])),
+    "a harmless attribute's value under another name": (h(_attributes=[{"name": "title", "value": "x()"}]), h(_attributes=[{"name": "onclick", "value": "x()"}])),
+})
+s, r = edit(pid, h(text="By {echo:my_name}"))
+check("Bricks: a function on the page is not accepted in another element", s == 422 and code(r) == "gam_code_setting" and raw(pid, KEY) == original, r)
+own = make({KEY: f'json_decode(base64_decode("{b64(json.dumps(elements).replace(chr(34) + "tag" + chr(34) + ": " + chr(34) + "h2" + chr(34), json.dumps({"_attributes": [{"name": "onclick", "value": "track()"}]})[1:-1]))}"), true)', "_bricks_editor_mode": '"bricks"'})
+s, r = edit(own, {"op": "copy", "path": "0.0.0"}, {"op": "move", "path": "0.0.0", "parent": "0.0", "index": 2}, {"op": "set", "path": "0.0.0", "settings": {"text": "Copy"}})
+check("Bricks: attributes of an administrator survive edits, copies and moves", s == 200 and raw(own, KEY).count("track()") == 2, r)
 s, r = edit(pid, {"op": "replace_text", "path": "0.0.1", "find": "By", "with": "Written by"})
 check("Text that holds a function has to be changed in Bricks, because Bricks signs it", s == 422 and code(r) == "gam_code_setting", r)
 s, r = call("POST", f"/content/{pid}/copy", {"title": "Bricks copy"})
@@ -158,6 +182,13 @@ for name, builder, KEY in (("breakdance", "breakdance", "_breakdance_data"), ("o
         "an unknown element": ({"op": "insert", "data": {"type": E + "Nope"}}, "gam_unknown_element"),
         "another PHP class as element": ({"op": "insert", "data": {"type": "WP_Query"}}, "gam_unknown_element"),
     })
+    h = lambda x, **y: {"op": "set", "path": "0.0", "settings": {"content": {"content": x}, **y}}
+    attrs = lambda n: {"settings": {"advanced": {"attributes": [{"name": n, "value": "x()"}]}}}
+    tricky(pid, KEY, label, {
+        "a picture on the page as a link": (h({"image": {"url": SVG}}), h({"link": {"url": SVG}})),
+        "a heading's text as an attribute": (h({"text": "onclick"}), h({}, **attrs("onclick"))),
+        "a harmless attribute's value under another name": (h({"text": "a"}, **attrs("title")), h({"text": "b"}, **attrs("onclick"))),
+    })
     s, r = call("POST", "/content", {"title": "Fresh " + name, "status": "publish"})
     pid = r["id"]
     s, r = call("PATCH", f"/content/{pid}/layout", {"builder": builder, "content": [{"type": E + "Section", "children": [{"type": E + "Heading", "settings": {"content": {"content": {"text": "First"}}}}]}]})
@@ -201,6 +232,11 @@ refusals(pid, KEY, "Oxygen", {
     "a javascript: link": ({"op": "set", "path": "0.0.0", "settings": {"original": {"url": "javascript:alert(1)"}}}, "gam_unsafe_html"),
     "JavaScript in a setting": ({"op": "set", "path": "0.0.0", "settings": {"original": {"custom-js": "alert(1)"}}}, "gam_code_setting"),
     "a script as HTML tag": ({"op": "set", "path": "0.0.0", "settings": {"original": {"tag": "script"}}}, "gam_unsafe_html"),
+})
+h = lambda **x: {"op": "set", "path": "0.0.0", "settings": x}
+tricky(pid, KEY, "Oxygen", {
+    "a picture on the page as a link": (h(original={"src": SVG}), h(original={"url": SVG})),
+    "a heading's text as an attribute": (h(ct_content="onclick"), h(original={"custom-attributes": [{"name": "onclick", "value": "x()"}]})),
 })
 check("A blog key is refused", call("GET", "/layouts", key=BLOG)[0] == 403 and call("PATCH", f"/content/{pid}/layout", {}, key=BLOG)[0] == 403)
 

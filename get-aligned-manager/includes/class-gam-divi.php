@@ -279,15 +279,15 @@ class GAM_Divi {
 		return array_unique( $out );
 	}
 
-	/** Every piece of text in a layout, for comparing unsafe markup. */
+	/** Every piece of text in a layout, by the kind of block it is in. */
 	public static function strings( $content ) {
 		$nodes = self::parse( (string) $content );
 		if ( is_wp_error( $nodes ) ) {
-			return array( (string) $content );
+			return array( array( 'text' => (string) $content ) );
 		}
 		$out = array();
 		foreach ( self::flat( $nodes ) as $n ) {
-			$out[] = null === $n->name ? $n->text : self::plain( $n->attrs );
+			$out[] = null === $n->name ? array( 'text' => $n->text ) : array( $n->name => self::plain( $n->attrs ) );
 		}
 		return $out;
 	}
@@ -601,7 +601,10 @@ class GAM_Divi {
 		}
 		$registered = array_flip( self::module_names() );
 		$notes      = array();
-		$context    = GAM_Builders::context( self::strings( $old ) );
+		$context    = GAM_Builders::context();
+		foreach ( self::strings( $old ) as $piece ) {
+			GAM_Builders::learn( $context, reset( $piece ), GAM_Builders::place( key( $piece ) ) );
+		}
 		foreach ( self::flat( array( $page ) ) as $n ) {
 			if ( null === $n->name ) {
 				$r = '' === trim( $n->text ) ? $n->text : GAM_Builders::clean_strings( $n->text, $context, 'text' );
@@ -1246,7 +1249,7 @@ class GAM_Divi {
 		if ( ! $new ) {
 			return self::bad( 'gam_missing_fields', 'Send colors, variables, theme_colors, theme_fonts or presets.' );
 		}
-		$context = GAM_Builders::context( $old );
+		$context = GAM_Builders::context( $old, 'design' );
 		$new     = GAM_Builders::clean_strings( $new, $context, 'design' );
 		if ( is_wp_error( $new ) || $dry ) {
 			return is_wp_error( $new ) ? $new : array( 'changes' => array_keys( $new ) );

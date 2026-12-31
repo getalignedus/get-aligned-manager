@@ -134,8 +134,7 @@ class GAM_Options {
 		if ( ! GAM_Settings::get( 'allow_theme_php' ) && preg_match( '/<\?(?:php|=)/i', implode( "\n", self::strings( $value ) ) ) ) {
 			return self::bad( 'gam_theme_php_off', 'This contains PHP code, which is switched off on this site.', 403 );
 		}
-		$context = GAM_Builders::context( $current );
-		$context = is_string( $current ) ? GAM_Builders::context( array( $current ) ) : $context;
+		$context = GAM_Builders::context( $current, $path );
 		return GAM_Builders::clean_strings( $value, $context, $path );
 	}
 

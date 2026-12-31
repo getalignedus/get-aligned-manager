@@ -204,6 +204,40 @@ s, r = call("GET", "/divi/modules")
 attrs = {i["name"]: i["attrs"] for i in r["items"]}
 check("The module list has settings that are used here but not registered", {"module", "css", "imageIcon"} <= set(attrs["divi/blurb"]) and "css" in attrs["divi/column"] and {"autoplay", "speed", "loop"} <= set(attrs["dipi/carousel"]), attrs)
 
+# Text may stay where it is, but that is no reason to accept it somewhere else.
+def tricky(what, first, then):
+    """The first edit is harmless; the second would turn the same text into code."""
+    s, one = edit(first)
+    was = raw(new["id"])
+    s2, r2 = edit(then)
+    check(what, s == 200 and s2 == 422 and code(r2) == "gam_unsafe_html" and raw(new["id"]) == was, [one, r2])
+    undo(one)
+
+
+extra = lambda name, value: {"module": {"decoration": {"attributes": v({"attributes": [{"id": "b1", "name": name, "value": value, "targetElement": "main"}]})}}}
+s, r = edit({"op": "set", "path": "0.0.0.2", "attrs": {"button": {"innerContent": v({"linkUrl": HOLE})}}})
+check("A picture on the page is not accepted as the link of a button", s == 422 and code(r) == "gam_unsafe_html" and raw(new["id"]) == real, r)
+title = lambda t: {"op": "set", "path": "0.0.0.1", "attrs": {"title": {"innerContent": v(t)}}}
+tricky("Saving \"onclick\" as a heading first doesn't allow it as an attribute", title("onclick"), {"op": "set", "path": "0.0.0.1", "attrs": extra("onclick", "alert(1)")})
+tricky("... nor as another attribute's value", {"op": "set", "path": "0.0.0.1", "attrs": extra("title", "alert(1)")}, {"op": "set", "path": "0.0.0.1", "attrs": extra("onclick", "alert(1)")})
+own = store(layout(b("text", {**extra("onclick", "track()"), "content": {"innerContent": v('<p>Map</p><iframe src="https://maps.example/x"></iframe>')}, **V}), b("code", {"content": {"innerContent": v("<script>track()</script>")}, **V}), b("heading", V)), "By an administrator")
+O = f"/content/{own}/divi"
+was = raw(own)
+s, r = call("PATCH", O, {"edits": [{"op": "copy", "path": "0.0.0.0"}, {"op": "move", "path": "0.0.0.2", "parent": "0.0.0", "index": 0}, {"op": "copy", "path": "0"},
+                                   {"op": "set", "path": "0.0.0.1", "attrs": {"content": {"innerContent": v('<p>Our map</p><iframe src="https://maps.example/x"></iframe>')}}}]})
+check("Scripts, embeds and attributes of an administrator survive edits, copies and moves", s == 200 and raw(own).count("onclick") == 4 and raw(own).count("maps.example") == 4 and raw(own).count("\\u003cscript") == 2, r)
+undo(r)
+s, r = call("PATCH", O, {"content": was.replace("Map", "Plan")})
+check("... and the whole layout sent back", s == 200 and "Plan" in raw(own), r)
+undo(r)
+moved = {
+    "an attribute with another value": {"op": "set", "path": "0.0.0.0", "attrs": extra("onclick", "steal()")},
+    "the attribute on another kind of block": {"op": "set", "path": "0.0.0.2", "attrs": extra("onclick", "track()")},
+    "the script in another kind of block": {"op": "set", "path": "0.0.0.0", "attrs": {"content": {"innerContent": v("<script>track()</script>")}}},
+}
+answers = {k: call("PATCH", O, {"edits": [e]}) for k, e in moved.items()}
+check("Refused, although it is on the page elsewhere: " + ", ".join(moved), all(s == 422 for s, _ in answers.values()) and raw(own) == was, answers)
+
 between = lambda: raw(new["id"]).count("-->\n\n<!--")
 COL = "0.0.0"
 s, r = edit({"op": "insert", "parent": COL, "index": 0, "content": text("a")}, {"op": "insert", "parent": COL, "content": "\n" + text("z") + "\n"}, {"op": "copy", "path": COL + ".2"})

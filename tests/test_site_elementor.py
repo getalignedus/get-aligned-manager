@@ -241,6 +241,25 @@ evil = {
 }
 answers = {k: call("PATCH", E, {"edits": [e]}) for k, e in evil.items()}
 check("Refused while scripts are off: " + ", ".join(evil), all(s == 422 and code(r) == "gam_unsafe_html" for s, r in answers.values()) and raw(pid) == now, answers)
+atomic = lambda name, value: {"op": "set", "element": "aaaaa10", "settings": {"attributes": typed("attributes", [typed("key-value", {"key": typed("string", name), "value": typed("string", value)})])}}
+SVG = "data:image/svg+xml;base64," + base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>').decode()
+head = lambda **x: {"op": "set", "element": "aaaaaa2", "settings": x}
+tricks = {
+    "a heading's text as an attribute": (head(title="onclick"), atomic("onclick", "alert(1)")),
+    "an existing attribute with another value": (head(title="steal()"), atomic("onfocus", "steal()")),
+    "a harmless attribute's value under another name": (atomic("title", "alert(1)"), atomic("onclick", "alert(1)")),
+    "a heading's text as packed CSS": (head(title=css64), evil["packed CSS with a script"]),
+    "a picture as a link": (head(picture={"url": SVG}), {"op": "set", "element": "aaaaaa7", "settings": {"link": {"url": SVG}}}),
+    "the script of an HTML widget in a text": (head(title="x"), {"op": "set", "element": "aaaaaa3", "settings": {"editor": "<script>var gam=1;</script>"}}),
+}
+for what, (first, then) in tricks.items():
+    s, one = call("PATCH", E, {"edits": [first]})
+    s2, r2 = call("PATCH", E, {"edits": [then]})
+    check("Refuse " + what + ", although it is on the page", s == 200 and s2 == 422 and code(r2) == "gam_unsafe_html", [one, r2])
+    undo(one, force=True)
+s, r = call("PATCH", E, {"edits": [{"op": "copy", "element": "aaaaaa9"}, {"op": "copy", "element": "aaaaaa4"}, {"op": "move", "element": "aaaaaa4", "parent": "aaaaaa5", "index": 0}]})
+check("Scripts and attributes of an administrator can be copied and moved", s == 200 and raw(pid).count("var gam=1") == 2 and raw(pid).count("onfocus") == 2, r)
+undo(r, force=True)
 wp(f'update_post_meta({pid}, "_edit_lock", time() . ":1");')
 s, r = call("PATCH", E, {"edits": [{"op": "hide", "element": "aaaaaa1"}]})
 check("Refused while someone has the page open in the editor", s == 409 and code(r) == "gam_being_edited", r)

@@ -182,7 +182,8 @@ class GAM_Builders {
 		$old_raw  = get_post_meta( $post->ID, '_elementor_data', true );
 		$old      = is_string( $old_raw ) ? json_decode( $old_raw, true ) : $old_raw;
 		$old_set  = get_post_meta( $post->ID, '_elementor_page_settings', true );
-		$context  = self::context( array( $old, $old_set ) );
+		$context  = self::context( $old, 'data' );
+		self::learn( $context, $old_set, 'page_settings' );
 
 		$meta    = array();
 		$count   = 0;
@@ -306,26 +307,99 @@ class GAM_Builders {
 		return $user ? new WP_Error( 'gam_being_edited', $user->display_name . ' has this open in the editor, and their next save would undo this change. Try again when they have closed it.', array( 'status' => 409 ) ) : null;
 	}
 
-	/** What clean_strings() needs to know about the text that is already there. */
-	public static function context( $known ) {
-		$known   = json_decode( (string) wp_json_encode( $known ), true ); // Objects count too.
-		$known   = is_array( $known ) ? $known : array();
-		$strings = array();
-		array_walk_recursive( $known, function ( $v ) use ( &$strings ) {
-			if ( is_string( $v ) ) {
-				$strings[ $v ] = true;
-			}
-		} );
-		return array(
-			'known'      => $strings,
-			'pieces'     => GAM_HTML::pieces( array_map( 'strval', array_keys( $strings ) ) ),
+	/**
+	 * What clean_strings() needs to know about the text that is already there.
+	 *
+	 * Text may stay in the kind of place where it is: the same setting of the same type of element. Text that is
+	 * harmless in one place can be code in another, so being somewhere else on the page counts for nothing.
+	 *
+	 * @param mixed  $known what is stored now
+	 * @param string $root  the $path that clean_strings() will get for the same data
+	 */
+	public static function context( $known = null, $root = '' ) {
+		$context = array(
+			'known'      => array(), // By place, then by text.
+			'pairs'      => array(), // Attributes: by place and name, then by value.
+			'pieces'     => array(),
 			'normalized' => 0,
 		);
+		self::learn( $context, $known, self::place( $root ) );
+		return $context;
+	}
+
+	/** Add more text that is already there. */
+	public static function learn( &$context, $value, $place ) {
+		$walk = function ( $value, $place ) use ( &$walk, &$context ) {
+			if ( is_string( $value ) ) {
+				$context['known'][ $place ][ $value ] = true;
+				unset( $context['pieces'][ $place ] );
+				return;
+			}
+			if ( ! is_array( $value ) ) {
+				return;
+			}
+			$place = self::enter( $place, $value );
+			if ( self::attribute( $value ) ) {
+				$context['pairs'][ $place ][ wp_json_encode( $value['value'] ) ] = true;
+			}
+			foreach ( $value as $k => $v ) {
+				$walk( $v, self::step( $place, $k ) );
+			}
+		};
+		$walk( is_string( $value ) ? $value : json_decode( (string) wp_json_encode( $value ), true ), $place ); // Objects count too.
+	}
+
+	public static function known( $context, $value, $place ) {
+		return isset( $context['known'][ $place ][ $value ] );
+	}
+
+	/** The kind of place that a path such as type.setting stands for, without positions and ids. */
+	public static function place( ...$path ) {
+		$place = rawurlencode( (string) array_shift( $path ) );
+		foreach ( $path as $key ) {
+			$place = self::step( $place, $key );
+		}
+		return $place;
+	}
+
+	public static function step( $place, $key ) {
+		if ( is_int( $key ) || preg_match( '/^(?:\d+|g[cv]id-.*)$/sD', $key ) || preg_match( '/^(?:design\.presets\.[^.]+\.[^.]+\.items|state\..*\.(?:items|_fl_builder_(?:data|draft)\.\*)|el:[^.]+\.styles)$/D', $place ) ) {
+			$key = '*'; // A position or an id.
+		} elseif ( preg_match( '/^(?:desktop|tablet|phone|desktopAbove|tabletWide|phoneWide|widescreen|ultraWide)$/D', $key ) ) {
+			$key = '~'; // The same setting for another screen.
+		} else {
+			$key = rawurlencode( $key );
+		}
+		return preg_replace( '/(?:\.children\.\*){2,}$/D', '.children.*', $place . '.' . $key );
+	}
+
+	/** The place of what is inside an array. */
+	private static function enter( $place, $value ) {
+		// An Elementor element counts by its type, wherever it stands.
+		if ( isset( $value['elType'] ) && is_string( $value['elType'] ) && preg_match( '/^(?:data|state\.meta\._elementor_data\.\*|el:[^.]+\.elements)\.\*$/D', $place ) ) {
+			$widget = 'widget' === $value['elType'] && isset( $value['widgetType'] ) && is_string( $value['widgetType'] ) ? '/' . $value['widgetType'] : '';
+			$place  = 'el:' . rawurlencode( $value['elType'] . $widget );
+		}
+		$names = self::attribute( $value );
+		return $names ? $place . '(' . rawurlencode( strtolower( implode( ' ', array_map( 'trim', $names ) ) ) ) . ')' : $place;
+	}
+
+	/** Builders keep extra HTML attributes as name (or key) and value. Elementor 4 wraps both in a type. */
+	private static function attribute( $value ) {
+		$names = array();
+		foreach ( array_key_exists( 'value', $value ) ? array( 'name', 'key' ) : array() as $k ) {
+			$name = $value[ $k ] ?? null;
+			$name = is_array( $name ) || $name instanceof stdClass ? ( (array) $name )['value'] ?? null : $name;
+			if ( is_string( $name ) && '' !== $name ) {
+				$names[] = $name;
+			}
+		}
+		return $names;
 	}
 
 	/** Does any text in $new hold scripts or other unsafe markup that is not in $current? */
 	public static function adds_code( $new, $current ) {
-		$context = self::context( $current );
+		$context = self::context( $current, 'state' );
 		return is_wp_error( self::clean_strings( $new, $context, 'state' ) );
 	}
 
@@ -375,34 +449,35 @@ class GAM_Builders {
 	}
 
 	/**
-	 * Run every new piece of text through the HTML rules. Text already on the page is left alone.
+	 * Run every new piece of text through the HTML rules. Text that is already in this kind of place is left alone.
+	 *
+	 * @param string      $path  where it is, for error messages
+	 * @param string|null $place the kind of place, from place(); worked out from $path if left out
 	 */
-	public static function clean_strings( $value, &$context, $path ) {
+	public static function clean_strings( $value, &$context, $path, $place = null ) {
+		$place = $place ?? self::place( $path );
 		if ( $value instanceof stdClass ) {
-			$clean = self::clean_strings( get_object_vars( $value ), $context, $path );
+			$clean = self::clean_strings( get_object_vars( $value ), $context, $path, $place );
 			return is_wp_error( $clean ) ? $clean : (object) $clean;
 		}
+		$free = GAM_Settings::get( 'allow_scripts' );
 		if ( is_array( $value ) ) {
+			$place = self::enter( $place, $value );
+			$names = $free ? array() : preg_grep( '/^\s*(?:on[a-z]+|srcdoc)\s*$/i', self::attribute( $value ) );
+			// Name and value together: neither has to look like code by itself.
+			if ( $names && ! isset( $context['pairs'][ $place ][ wp_json_encode( json_decode( (string) wp_json_encode( $value['value'] ), true ) ) ] ) ) {
+				return new WP_Error( 'gam_unsafe_html', $path . ': the attribute "' . reset( $names ) . '" is not allowed.', array( 'status' => 422 ) );
+			}
 			foreach ( $value as $k => $v ) {
 				if ( is_string( $k ) && false !== strpos( $k, '<' ) ) {
 					return new WP_Error( 'gam_unsafe_html', $path . ': a key contains markup.', array( 'status' => 422 ) );
 				}
-				// Divi keeps a module's extra HTML attributes as name and value.
-				if ( 'name' === $k && is_string( $v ) && array_key_exists( 'value', $value ) && preg_match( '/^\s*(?:on[a-z]+|srcdoc)\s*$/i', $v ) && ! isset( $context['known'][ $v ] ) && ! GAM_Settings::get( 'allow_scripts' ) ) {
-					return new WP_Error( 'gam_unsafe_html', $path . ': the attribute "' . $v . '" is not allowed.', array( 'status' => 422 ) );
-				}
-				// Elementor 4 keeps extra HTML attributes as typed key and value, and custom CSS packed as base64.
-				if ( 'key' === $k && array_key_exists( 'value', $value ) && ! GAM_Settings::get( 'allow_scripts' ) ) {
-					$name = (array) $v;
-					$name = is_string( $v ) ? $v : ( $name['value'] ?? '' );
-					if ( is_string( $name ) && preg_match( '/^\s*(?:on[a-z]+|srcdoc)\s*$/i', $name ) && ! isset( $context['known'][ $name ] ) ) {
-						return new WP_Error( 'gam_unsafe_html', $path . ': the attribute "' . $name . '" is not allowed.', array( 'status' => 422 ) );
-					}
-				}
-				if ( 'raw' === $k && is_string( $v ) && ! isset( $context['known'][ $v ] ) && ! GAM_Settings::get( 'allow_scripts' ) && false !== strpos( (string) base64_decode( $v ), '<' ) ) { // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+				$at = self::step( $place, $k );
+				// Elementor 4 keeps custom CSS packed as base64.
+				if ( 'raw' === $k && is_string( $v ) && ! $free && ! self::known( $context, $v, $at ) && false !== strpos( (string) base64_decode( $v ), '<' ) ) { // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
 					return new WP_Error( 'gam_unsafe_html', $path . ': custom CSS must not contain HTML.', array( 'status' => 422 ) );
 				}
-				$v = self::clean_strings( $v, $context, $path . '.' . $k );
+				$v = self::clean_strings( $v, $context, $path . '.' . $k, $at );
 				if ( is_wp_error( $v ) ) {
 					return $v;
 				}
@@ -410,14 +485,14 @@ class GAM_Builders {
 			}
 			return $value;
 		}
-		if ( ! is_string( $value ) || isset( $context['known'][ $value ] ) || GAM_Settings::get( 'allow_scripts' ) ) {
+		if ( ! is_string( $value ) || $free || self::known( $context, $value, $place ) ) {
 			return $value;
 		}
 		// Browsers ignore control characters and spaces inside "javascript:".
 		$bare = preg_replace( '/[\x00-\x20\x7f]+/', '', html_entity_decode( $value, ENT_QUOTES, 'UTF-8' ) );
 		if ( 0 === stripos( $bare, 'data:image/svg' ) ) {
 			// Fine as a picture, but never as the address of a link.
-			return ! preg_match( '/link|href/i', (string) strstr( $path, '.' ) ) && GAM_HTML::safe_svg_address( $value ) ? $value : new WP_Error( 'gam_unsafe_html', $path . ': an SVG address is only allowed for a picture, and only if it holds a plain drawing without scripts, styles or outside links. Upload the picture instead.', array( 'status' => 422 ) );
+			return ! preg_match( '/link|href|button\w*url|^\.(?:original\.)?url(?:\.|$)/i', (string) strstr( $place, '.' ) ) && GAM_HTML::safe_svg_address( $value ) ? $value : new WP_Error( 'gam_unsafe_html', $path . ': an SVG address is only allowed for a picture, and only if it holds a plain drawing without scripts, styles or outside links. Upload the picture instead.', array( 'status' => 422 ) );
 		}
 		if ( preg_match( '#^(?:javascript:|vbscript:|data:[a-z]+/(?!(?:png|jpe?g|gif|webp)[;,]))#i', $bare ) ) {
 			return new WP_Error( 'gam_unsafe_html', $path . ': script links are not allowed.', array( 'status' => 422 ) );
@@ -429,7 +504,10 @@ class GAM_Builders {
 		if ( false === strpos( $value, '<' ) ) {
 			return $value;
 		}
-		$r = GAM_HTML::check( $value, $context['pieces'] );
+		if ( ! isset( $context['pieces'][ $place ] ) ) {
+			$context['pieces'][ $place ] = GAM_HTML::pieces( array_map( 'strval', array_keys( $context['known'][ $place ] ?? array() ) ) );
+		}
+		$r = GAM_HTML::check( $value, $context['pieces'][ $place ] );
 		if ( is_wp_error( $r ) ) {
 			return new WP_Error( $r->get_error_code(), $path . ': ' . $r->get_error_message(), $r->get_error_data() );
 		}

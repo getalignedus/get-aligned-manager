@@ -239,7 +239,7 @@ Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, 
 - **Small text changes:** send `replace` instead of `content`, e.g. `{"replace": [{"find": "water heaters", "with": "<a href=\"/heaters/\">water heaters</a>"}]}`. The rest of the content stays as it is. The text has to appear exactly once, unless you add `"all": true`.
 - **Read before you write.** `content`, menu `items`, Elementor `data`, CSS and global styles replace what is there.
 - **Menus:** send the `id` of every item you want to keep. Items you leave out are removed.
-- **HTML is never cut silently.** Unsafe markup that isn't already on the page returns **422** and nothing is saved.
+- **HTML is never cut silently.** Unsafe markup returns **422** and nothing is saved. What an administrator already put on a page may stay, be copied and be moved, but only in the same setting of the same type of element.
 - **Drafts-only mode** also applies to blog posts by full access keys, but not to pages. The **daily limit** counts posts made with `POST /posts`, not `/content`.
 - **Multisite networks:** plugins, themes, theme files and updates aren't available.
 - `DISALLOW_FILE_MODS` and `DISALLOW_FILE_EDIT` in `wp-config.php` are respected.
@@ -322,6 +322,7 @@ A normal content edit never overwrites a builder page.
 
 - `set` changes only the settings you send; `null` removes one. `replace` takes `path` and `content`. Blocks you don't touch stay the same, byte for byte. New and moved blocks get the line breaks the page already uses.
 - Divi's own picture placeholder (a `data:image/svg+xml` address) can be used as a picture. An SVG with scripts, styles, animation or outside links is refused.
+- `move` needs `parent` for a block that is inside another one, also when it stays there: `{"op": "move", "path": "0.0.0.4", "parent": "0.0.0", "index": 1}`. Without `parent`, the block goes to the top level of the page, where only sections may be, so the edit is refused (422).
 - Read the module first and copy how its settings are written. Divi ignores settings it doesn't know.
 - Theme Builder headers, bodies and footers, and Divi Library items, are edited with the same route, using their `layout_id`.
 - A header or footer can be shared by several templates. To give one template its own, send `content` with `separate: true`.
@@ -343,6 +344,7 @@ A normal content edit never overwrites a builder page.
 ] }
 ```
 
+- Unlike with Divi 5, `move` without `parent` keeps the element in the same place and only changes its order there.
 - Send settings and text as plain text. The plugin packs them the way the builder does.
 - A shared (global) Divi item can't be changed on one page. The error names the library item to edit instead.
 - Undo also brings back what the builder keeps outside the layout, such as WPBakery's design options.
@@ -410,10 +412,10 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (PHP 8.3 and 7.4, MariaDB):
 
 - the 52 original checks for blog keys;
-- 62 checks for Divi 4, WPBakery and Avada, and 83 for Bricks, Oxygen, Breakdance and GeneratePress Elements, **with sample data and stand-ins**;
-- 39 checks with the real Beaver Builder (free version), GeneratePress and GenerateBlocks, on WordPress 7.2;
-- 74 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
-- 45 checks on a site with real plugins (Elementor 4.4.5 and 4.4.6, ElementsKit Lite, Advanced Custom Fields, Custom Post Type UI, Yoast SEO 29.1, Redirection and OceanWP with a child theme), on WordPress 7.2;
+- 68 checks for Divi 4, WPBakery and Avada, and 96 for Bricks, Oxygen, Breakdance and GeneratePress Elements, **with sample data and stand-ins**;
+- 41 checks with the real Beaver Builder (free version), GeneratePress and GenerateBlocks, on WordPress 7.2;
+- 80 checks for Divi 5, **with sample data and a stand-in for Divi, not Divi itself**;
+- 52 checks on a site with real plugins (Elementor 4.4.5 and 4.4.6, ElementsKit Lite, Advanced Custom Fields, Custom Post Type UI, Yoast SEO 29.1, Redirection and OceanWP with a child theme), on WordPress 7.2;
 - 137 checks for administrator access: both switches, other keys refused on every route, the confirmation, the last administrator, hidden passwords, unsafe zip files, and a plugin that attacks the keys and switches;
 - 399 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
 - the update from 1.0.1 through WordPress's own background updater: plugin stays active, settings are kept, old keys stay blog keys;

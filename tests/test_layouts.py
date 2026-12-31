@@ -10,6 +10,9 @@ b64 = lambda t: base64.b64encode(t.encode()).decode()
 packed = lambda t: b64(urllib.parse.quote(t, safe="~()*!.'"))
 
 
+SVG = "data:image/svg+xml;base64," + b64('<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>')
+
+
 def raw(i):
     return base64.b64decode(wp(f'echo base64_encode(get_post({i})->post_content);')).decode()
 
@@ -86,6 +89,19 @@ bad = {
 for what, e in bad.items():
     s, r = edit(pid, e)
     check("Refuse " + what, s == 422 and code(r) == "gam_unsafe_html" and raw(pid) == original, r)
+s, one = edit(pid, {"op": "set", "path": "0.0.0.0", "settings": {"title": "alert(1)", "background_image": SVG}})
+was = raw(pid)
+for what, e in {
+    "a picture on the page as the link of a button": {"op": "set", "path": "0.0.0.2", "settings": {"button_url": SVG}},
+    "text on the page as the value of onclick": {"op": "set", "path": "0.0.0.2", "settings": {"button_onclick": "alert(1)"}},
+    "the script of a code module in a text module": {"op": "set", "path": "0.0.0.1", "content": "<script>var a = b[0];</script>"},
+}.items():
+    s, r = edit(pid, e)
+    check("Refuse " + what, one.get("changed") and s == 422 and code(r) == "gam_unsafe_html" and raw(pid) == was, [one, r])
+undo(one)
+s, r = edit(pid, {"op": "copy", "path": "0.0.0.4"}, {"op": "move", "path": "0.0.0.1", "index": 0}, {"op": "copy", "path": "0.0.0.0"})
+check("Existing scripts and maps can be copied and moved", s == 200 and raw(pid).count("var a = b[0];") == 2 and raw(pid).count("maps.example") == 2, r)
+undo(r)
 for what, e in {
     "a module directly in a section": {"op": "insert", "parent": "0", "data": '[et_pb_text]x[/et_pb_text]'},
     "loose text in a column": {"op": "insert", "parent": "0.0.0", "data": 'Loose words'},
@@ -144,6 +160,14 @@ s, r = undo(r)
 check("... and undo takes them away again", s == 200 and raw(pid) == wpb and "vc_custom_2" not in page(SITE + f"/?page_id={pid}")[1], r)
 s, r = edit(pid, {"op": "replace_text", "path": "0.0.3", "find": "Kept", "with": "Swapped"})
 check("Existing script in packed HTML may stay while its text changes", s == 200 and "Swapped" in page(SITE + f"/?page_id={pid}")[1] and "old()" in page(SITE + f"/?page_id={pid}")[1], r)
+undo(r)
+s, one = edit(pid, {"op": "set", "path": "0.0.0", "settings": {"text": "alert(1)"}})
+s2, r = edit(pid, {"op": "set", "path": "0.0.0", "settings": {"custom_onclick": "alert(1)"}})
+s3, r3 = edit(pid, {"op": "set", "path": "0.0.2", "content": '<script>old()</script>'})
+check("Text on the page doesn't become code in another setting or element", s == 200 and s2 == s3 == 422, [one, r, r3])
+undo(one)
+s, r = edit(pid, {"op": "copy", "path": "0.0.3"}, {"op": "move", "path": "0.0.3", "parent": "0.1", "index": 0})
+check("Existing packed HTML can be copied and moved", s == 200 and raw(pid).count(html) == 2, r)
 undo(r)
 s, r = edit(pid, {"op": "insert", "parent": "0.0", "data": f"[vc_raw_html]{packed('<p>Fine</p>')}[/vc_raw_html]"})
 check("Safe packed HTML is accepted", s == 200, r)
