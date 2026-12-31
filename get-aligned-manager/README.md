@@ -1,18 +1,35 @@
-# Get Aligned Manager (WordPress plugin) v1.0.1
+# Get Aligned Manager (WordPress plugin) v1.1.0
 
-Gives automated tools (such as a scheduled Claude task) a **limited, key-based API** for publishing blog posts on a client site. It doesn't rely on browser sessions or anyone's computer, and keys don't expire until you revoke them.
+Gives automated tools (such as a scheduled Claude task) a **key-based API** for a client site. It doesn't rely on browser sessions or anyone's computer, and keys don't expire until you revoke them.
+
+What a key can do depends on its **level**:
+
+- **Blog key** (the default): publish posts and upload images. Nothing else on the site.
+- **Full access key**: manage the whole site. Only an administrator can create one, in wp-admin, and it only works while **Allow full site access** is on for that site.
+
+Keys made before version 1.1.0 are blog keys and stay blog keys. An update never gives a key more access.
 
 ## What a key can and can't do
 
-| Can | Can't |
-|---|---|
-| Create blog posts (publish, draft or scheduled) | Edit or delete pages, menus, widgets, themes, plugins, settings or users |
-| Upload images (from an https URL or as base64) and set their alt text, title and caption | Edit or delete posts or images it didn't create |
-| Set categories, tags, the featured image, and Yoast SEO / Rank Math title, description, focus keyphrase and social image | Sign in to wp-admin, or use WordPress's own REST API |
-| Update posts and images **it created itself** (can be turned off) | Add scripts or unsafe HTML (WordPress filters these out, because the role has no `unfiltered_html`) |
-| Purge the page cache (SiteGround Speed Optimizer, WP Rocket, W3TC, LiteSpeed, WP Super Cache) | Go over the site's daily post limit |
+| | Blog key | Full access key |
+|---|---|---|
+| Create blog posts, upload images, purge the cache | Yes | Yes |
+| Change posts and images | Only ones the API created | Any |
+| Pages and other content types: create, edit, schedule, trash, restore | No | Yes |
+| Elementor pages | No | Yes. Pages made with other builders (Divi, WPBakery and so on) are recognised and protected |
+| Menus, categories and tags | Assign categories and tags to its own posts | Create and edit |
+| CSS, global styles, block templates | No | Yes |
+| Files of a **child** theme | No | CSS and templates; PHP and JavaScript each need an extra switch |
+| Plugins and themes | No | Install from WordPress.org, update, switch on and off |
+| WordPress itself | No | Minor updates only |
+| Site title, tagline, time zone, date format, homepage, permalinks | No | Yes |
+| Scripts, embeds and other raw HTML | No | Only with an extra switch |
 
-Every call is logged under **Settings → Get Aligned Manager → Recent activity**.
+**No key can ever:** sign in to wp-admin or use WordPress's own API; see or change users, passwords, roles or keys; change the site address, admin email or registration settings; delete content, plugins or themes for good; install from a zip file or link; or change or switch off Get Aligned Manager.
+
+The one exception to keep in mind: **PHP code can do anything on a site.** With **Allow PHP edits in the child theme** on, those limits rest on trust in whoever holds the key. The same goes, less directly, for the plugins a full access key installs.
+
+Every change is logged under **Settings → Get Aligned Manager → Recent activity**.
 
 ## Install on a client site
 
@@ -23,11 +40,42 @@ Every call is logged under **Settings → Get Aligned Manager → Recent activit
    - **Daily post limit:** default 3. Watchdog needs 1–2.
    - **Post author:** the byline on posts. If you leave it as *Automation*, posts show "Automation" as the author.
    - **Image download hosts** (optional), e.g. `*.fbcdn.net`.
-4. Under **API keys**, enter a label (e.g. *Claude daily blog*) and click **Create key**. **Copy the key right away; it's shown only once.**
+4. Under **API keys**, enter a label (e.g. *Claude daily blog*), leave the level on **Blog key**, and click **Create key**. **Copy the key right away; it's shown only once.**
 5. Store the key as a secret in the automation tool's settings. Don't email it or paste it into a chat.
 
 **To stop automation immediately:** untick **Automation: On**, or click **Revoke** on the key.
-**Uninstall** (delete the plugin) removes the keys, settings, log, role and automation user. Posts and images are kept and reassigned to the first administrator.
+**Uninstall** (delete the plugin) removes the keys, settings, log, undo history, role and automation user. Posts and images are kept and reassigned to the first administrator.
+
+### Setting up full access
+
+Only do this on sites where the whole site should be managed through the API.
+
+1. Under **Settings**, tick **Allow full site access** and save.
+2. Under **API keys**, choose **Full access key**, read the warning, tick the box that says you understand it, and click **Create key**.
+3. Switch full access off again when the work is done. Full access keys then work like blog keys.
+
+Two more switches are off by default and only matter for full access keys:
+
+- **Allow scripts and embeds:** new scripts, iframes, forms and JavaScript files. While it's off, embeds that are already on a page can stay, but nothing new can be added.
+- **Allow PHP edits in the child theme:** see the warning above. Turn it on only while a change needs it.
+
+## Undo
+
+Everything a full access key changes is listed under **Changes by full access keys** on the settings page, with an **Undo** button, for 90 days.
+
+| Can be undone | Can't be undone |
+|---|---|
+| Pages, posts, Elementor content, image details | Installing or updating a plugin or theme (the old version number is recorded) |
+| Menus, categories and tags | WordPress updates (the old version number is recorded) |
+| CSS, global styles, templates | Image uploads (delete them in the media library) |
+| Child theme files | |
+| Site settings | |
+| Switching a plugin or theme on or off | |
+
+- Undo refuses if the same thing was changed again later, unless you say to overwrite the later change.
+- An undo is itself listed, and can be undone.
+- After a plugin, theme, file or WordPress change, the plugin loads the homepage, a post, a page and a background page. If one that worked before is now broken, the change is rolled back: the old plugin or theme files, the old file, or the old theme come back. **WordPress updates can't be rolled back**; a failure is reported.
+- Undo is not a backup. Keep the host's daily backups on.
 
 ## Updates
 
@@ -64,6 +112,8 @@ Some hosts strip the `Authorization` header, so `X-GAM-Key` is the safer choice.
 | `PATCH /media/{id}` | Change alt, title or caption on an image this API uploaded |
 | `POST /cache/purge` | Purge the page cache. Optional `{"urls": [...]}` (this site's own URLs only) |
 | `GET /log?limit=50` | Recent activity |
+
+The routes above work for every key. A full access key gets the full version of `PATCH /posts/{id}` and `PATCH /media/{id}` (any item, with undo), `dry_run` on every write, and more details in `GET /status`.
 
 ### Create a post
 
@@ -113,6 +163,48 @@ POST /media
 - Private and local addresses are refused, so the site can't be used to probe its own network.
 - The response includes `id`, `source_url` and `large_url` (for use in `<img>` tags).
 
+### Full access routes
+
+All of these answer **403** to a blog key, and to every key while **Allow full site access** is off. Every write takes `"dry_run": true`, which checks everything and changes nothing. Most writes return a `change_id` for undo. `GET /actions` returns this list. If a host blocks `PATCH` or `PUT`, use `POST` on the same path.
+
+| Method & path | What it does |
+|---|---|
+| `GET /types` | Content types, with their taxonomies and page templates |
+| `GET /content?type=page&status=…&search=…` | Pages, posts or another type, drafts included. Also `slug`, `parent`, `per_page`, `page` |
+| `POST /content` | Create. `type` defaults to `page` and `status` to `draft` |
+| `GET /content/{id}` | One item, with its raw content |
+| `PATCH /content/{id}` | Edit any of the fields below |
+| `POST /content/{id}/trash`, `POST /content/{id}/restore` | Move to the trash, and back (`as_draft`) |
+| `GET /content/{id}/elementor` | Elementor data and page settings |
+| `PATCH /content/{id}/elementor` | Replace `data`, `page_settings`, or both. `convert: true` turns a normal page into an Elementor page |
+| `GET /library?search=…&missing_alt=1`, `GET /library/{id}` | All media |
+| `PATCH /library/{id}` | Change `alt`, `title` or `caption` of any item |
+| `GET /terms?taxonomy=category`, `POST /terms`, `PATCH /terms/{id}` | Categories, tags and other terms: `name`, `slug`, `description`, `parent` |
+| `GET /menus`, `POST /menus`, `PATCH /menus/{id}` | Menus: `name`, `items` (nested through `children`), `locations` |
+| `GET /design/css`, `PUT /design/css` | Additional CSS: `css`, and `append: true` to add to what is there |
+| `GET /design/styles`, `PUT /design/styles` | Global styles of a block theme: `settings`, `styles`. Each one replaces what is there |
+| `GET /design/templates?type=…&id=…`, `PUT /design/templates` | Block templates: `type` is `wp_template`, `wp_template_part` or `wp_navigation`, plus `id` and `content` |
+| `GET /plugins?refresh=1` | Plugins, versions and waiting updates |
+| `POST /plugins/install` | `{"slug": "contact-form-7"}`, from WordPress.org. Installed but not switched on |
+| `POST /plugins/update`, `/plugins/activate`, `/plugins/deactivate` | `{"plugin": "akismet/akismet.php"}` |
+| `GET /themes?refresh=1` | Themes, versions and waiting updates |
+| `POST /themes/install` | `{"slug": "astra"}`, from WordPress.org |
+| `POST /themes/update`, `/themes/activate` | `{"theme": "astra"}` |
+| `GET /themes/files?theme=…&path=…` | The files of a child theme, or one of them |
+| `PUT /themes/files` | `theme`, `path`, `content`. Optional `if_sha1`, and `check_urls` (up to 3 more pages to check) |
+| `GET /core?refresh=1`, `POST /core/update` | WordPress version and updates; install the waiting minor update |
+| `GET /settings`, `PATCH /settings` | `title`, `tagline`, `timezone`, `date_format`, `homepage` (page ID or `"posts"`), `posts_page`, `permalink_structure` |
+| `GET /undo`, `POST /undo/{change}` | Recent changes; undo one (`force: true` overwrites later changes) |
+
+Fields for `/content`: `title`, `content`, `excerpt`, `slug`, `status`, `date`, `parent`, `menu_order`, `template`, `featured_media`, `categories`, `tags`, `terms` (`{"taxonomy": [ids]}`), `seo` (as for posts), and `if_modified_gmt` (refuse if someone changed it since you read it).
+
+- **Read before you write.** `content`, menu `items`, Elementor `data`, CSS and global styles replace what is there.
+- **Menus:** send the `id` of every item you want to keep. Items you leave out are removed.
+- **HTML is never cut silently.** Unsafe markup that isn't already on the page returns **422** and nothing is saved.
+- **Drafts-only mode** also applies to blog posts by full access keys, but not to pages. The **daily limit** counts posts made with `POST /posts`, not `/content`.
+- **Multisite networks:** plugins, themes, theme files and updates aren't available.
+- `DISALLOW_FILE_MODS` and `DISALLOW_FILE_EDIT` in `wp-config.php` are respected.
+
 ### Errors
 
 Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. Common ones:
@@ -121,7 +213,17 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 |---|---|---|
 | 401 | `gam_unauthorized` | Missing, wrong or revoked key |
 | 403 | `gam_not_own` | Tried to change something the API didn't create |
+| 403 | `gam_full_required` | This needs a full access key |
+| 403 | `gam_full_off` | **Allow full site access** is off on this site |
+| 403 | `gam_scripts_off` / `gam_theme_php_off` | This needs one of the extra switches |
+| 403 | `gam_file_mods_off` / `gam_file_edit_off` | `wp-config.php` doesn't allow file changes |
 | 409 | `gam_duplicate_slug` / `gam_duplicate_title` | The post already exists |
+| 409 | `gam_builder_content` | The page belongs to a page builder; its content can't be changed this way |
+| 409 | `gam_changed_since` / `gam_modified` | Someone changed this in the meantime |
+| 409 | `gam_cannot_verify` | The site can't load its own pages, so a risky change was refused |
+| 422 | `gam_unsafe_html` | Scripts or other unsafe markup; nothing was saved |
+| 422 | `gam_rolled_back` | The change broke the site and was rolled back |
+| 500 | `gam_site_broken` | The site is still broken after the rollback. **It needs attention now** |
 | 429 | `gam_daily_limit` | The site's daily post limit has been reached |
 | 429 | `gam_rate_limited` | Too many bad keys from one address (a valid key still works) |
 | 503 | `gam_disabled` | Automation is switched off on this site |
@@ -131,8 +233,18 @@ Errors are JSON: `{"code": "...", "message": "...", "data": {"status": 4xx}}`. C
 - Only a SHA-256 hash of each key is stored; the full key is shown once.
 - Keys are 40 random characters. More than 10 failed attempts from one address in 10 minutes get throttled, but a valid key is never blocked, because automation often runs from shared cloud addresses.
 - The `get-aligned-manager` user can't sign in with a password or an application password.
+- Both levels use that same user and its small role. A full access key borrows the extra permissions it needs in memory, for the length of one action. They're never stored, and permissions over users, options and raw HTML are never lent.
+- Full access keys, and the full access switches, can only be created or changed by someone signed in to wp-admin who can manage both settings and users.
+- Treat a full access key like an administrator password. If one leaks, revoke it, then go through **Changes by full access keys**.
 - On sites without HTTPS (local development only), add `add_filter( 'gam_allow_http', '__return_true' );` to a must-use plugin.
 
 ## Tested
 
-Automatic update from 1.0.0 to 1.0.1 run end to end through WordPress's own background updater (plugin stays active; keys and settings kept), plus 52 automated checks against WordPress 7.2 (PHP 8.3): authentication, uploads, duplicates, the content filter, SEO fields, permissions, the daily limit, drafts-only mode, the off switch, revoking, throttling and uninstall.
+Run on fresh test sites, on WordPress 7.2 (PHP 8.3, SQLite) and WordPress 6.0 (PHP 8.3 and 7.4, MariaDB):
+
+- the 52 original checks for blog keys;
+- 347 checks for full access: every route, blog keys refused on each of them, the site switches, undo, path tricks, unsafe HTML, broken plugins and theme edits rolling back, and the wp-admin screen;
+- the update from 1.0.1 through WordPress's own background updater: plugin stays active, settings are kept, old keys stay blog keys;
+- a real minor WordPress update (7.1.4 to 7.1.5), and editing pages in real Elementor (3.35).
+
+Not tested: SiteGround or other live hosting, installs from the real WordPress.org (a stand-in was used), Elementor Pro, Yoast SEO and Rank Math with full access keys, and page builders other than Elementor.

@@ -22,6 +22,7 @@ class GAM_REST_Full {
 			$routes[ $action[1] ][] = array(
 				'methods'             => $method,
 				'permission_callback' => array( 'GAM_Auth', 'check_full' ),
+				'show_in_index'       => false, // No need to tell visitors what this site can do. See GET /actions.
 				'callback'            => function ( WP_REST_Request $request ) use ( $name ) {
 					return self::respond( $name, GAM_Actions::run( $name, self::params( $request ) ) );
 				},

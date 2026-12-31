@@ -1,14 +1,14 @@
 # Get Aligned Manager
 
-WordPress plugin that gives Get Aligned's automated tools a limited, key-based API for publishing blog posts on client sites, and updates itself from this repository's GitHub releases.
+WordPress plugin that gives Get Aligned's automated tools a key-based API for client sites, and updates itself from this repository's GitHub releases. Blog keys (the default) can only publish posts and images. Full access keys, which an administrator has to create and switch on per site, can manage the whole site.
 
 - `get-aligned-manager/`: the plugin. Its README has setup steps and the API reference.
 - `bin/build.sh 1.2.3`: sets the version everywhere and builds `dist/get-aligned-manager.zip`.
 - `bin/release.sh 1.2.3 "notes"`: builds, commits, tags, pushes and publishes a GitHub release. Client sites install it automatically within about 12 hours.
-- `tests/test_api.py`: 52 API checks to run against a test WordPress site (see the comments at the top of `tests/README.md`).
+- `tests/`: checks to run against test WordPress sites. `tests/README.md` explains how.
 
 ## Making a change
 
 1. Edit the plugin.
-2. Run the tests against a test site.
+2. Run the tests against test sites. If you add a route for full keys, add it to `GAM_Actions::all()`, which handles access, dry runs and logging, and add tests.
 3. `bin/release.sh <next version> "What changed"`.

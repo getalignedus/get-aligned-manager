@@ -197,10 +197,14 @@ class GAM_Changes {
 		if ( null === $state && 'null' !== $row['before_state'] ) {
 			return new WP_Error( 'gam_cannot_undo', 'The saved state for this change is damaged.', array( 'status' => 500 ) );
 		}
-		if ( ! $force && ( '' === $row['after_hash'] || GAM_State::hash( $row['kind'], $row['target'] ) !== $row['after_hash'] ) ) {
+		$changed_since = '' === $row['after_hash'] || GAM_State::hash( $row['kind'], $row['target'] ) !== $row['after_hash'];
+		if ( $changed_since && ! $force ) {
 			return new WP_Error( 'gam_changed_since', 'This has been changed again since, so undoing would also lose the later change. Undo the later change first, or send force: true to overwrite it.', array( 'status' => 409 ) );
 		}
 		$allowed = GAM_State::allowed( $row['kind'], $row['target'] );
+		if ( ! is_wp_error( $allowed ) ) {
+			$allowed = self::blocked( $row, $state, $changed_since );
+		}
 		if ( is_wp_error( $allowed ) ) {
 			return $allowed;
 		}
@@ -233,6 +237,36 @@ class GAM_Changes {
 			'result'    => null === $state ? 'What this change created was taken away.' : 'The state from before this change was put back.',
 			'health'    => is_array( $r ) ? $r : null,
 		);
+	}
+
+	/**
+	 * A key must not use undo to bring back code that it may no longer write. Putting back a map or form
+	 * that a key removed by mistake stays possible, as long as scripts were not switched off in between
+	 * and nobody changed the same thing since. In wp-admin an administrator can undo anything.
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function blocked( $row, $state, $changed_since ) {
+		if ( '' === GAM_Auth::current_key_id() || ! is_array( $state ) ) {
+			return null;
+		}
+		$ask = ' An administrator can undo this under Settings > Get Aligned Manager.';
+		if ( 'theme_file' === $row['kind'] ) {
+			$ext = strtolower( pathinfo( $row['target'], PATHINFO_EXTENSION ) );
+			if ( 'php' === $ext && ! GAM_Settings::get( 'allow_theme_php' ) ) {
+				return new WP_Error( 'gam_theme_php_off', 'Editing PHP files is switched off on this site.' . $ask, array( 'status' => 403 ) );
+			}
+			if ( 'js' === $ext && ! GAM_Settings::get( 'allow_scripts' ) ) {
+				return new WP_Error( 'gam_scripts_off', 'Editing JavaScript is switched off on this site.' . $ask, array( 'status' => 403 ) );
+			}
+		}
+		if ( GAM_Settings::get( 'allow_scripts' ) || ( ! $changed_since && $row['created_gmt'] > GAM_Settings::get( 'scripts_off_gmt' ) ) ) {
+			return null;
+		}
+		if ( GAM_Builders::adds_code( GAM_State::texts( $row['kind'], $state ), GAM_State::texts( $row['kind'], GAM_State::capture( $row['kind'], $row['target'] ) ) ) ) {
+			return new WP_Error( 'gam_scripts_off', 'This would bring back scripts or embeds, which are switched off on this site.' . $ask, array( 'status' => 403 ) );
+		}
+		return null;
 	}
 
 	public static function prune() {

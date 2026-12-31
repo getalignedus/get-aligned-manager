@@ -69,6 +69,22 @@ class GAM_State {
 		return md5( (string) wp_json_encode( $state ) );
 	}
 
+	/** A state with its packed parts opened, for looking at the text in it. */
+	public static function texts( $kind, $state ) {
+		if ( 'theme_file' === $kind && isset( $state['content'] ) ) {
+			return array( base64_decode( $state['content'] ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+		}
+		if ( 'post' === $kind && isset( $state['meta']['_elementor_data'] ) ) {
+			foreach ( $state['meta']['_elementor_data'] as $i => $json ) {
+				$data = is_string( $json ) ? json_decode( $json, true ) : null;
+				if ( null !== $data ) {
+					$state['meta']['_elementor_data'][ $i ] = $data;
+				}
+			}
+		}
+		return is_array( $state ) ? $state : array();
+	}
+
 	/**
 	 * Site rules that also apply to undoing.
 	 */
@@ -140,6 +156,9 @@ class GAM_State {
 
 	private static function restore_post( $id, $state ) {
 		$post = get_post( $id );
+		if ( GAM_Content::is_front( $id ) && 'publish' !== ( $state['fields']['post_status'] ?? '' ) ) {
+			return new WP_Error( 'gam_is_front', 'This page is now the homepage or the posts page, so undoing this would take it off the site. Choose another one in /settings first.', array( 'status' => 409 ) );
+		}
 		if ( null === $state ) {
 			if ( ! $post || 'trash' === $post->post_status ) {
 				return true;

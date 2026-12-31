@@ -1,15 +1,41 @@
 # Tests
 
-`test_api.py` runs 52 checks against a WordPress site served at http://localhost:8089 with the plugin active.
+Every suite needs its own **fresh** WordPress site, because the last checks revoke keys and uninstall the plugin. `make-site.sh` builds one in a few seconds:
 
-Setup used during development (no MySQL needed):
+```bash
+tests/make-site.sh ~/gam-test 8089
+```
 
-1. WordPress from `git clone --depth 1 --branch 7.2 https://github.com/WordPress/WordPress.git wp`, then `rm -rf wp/.git`.
-2. SQLite: clone https://github.com/WordPress/sqlite-database-integration, copy `packages/plugin-sqlite-database-integration` to `wp-content/plugins/sqlite-database-integration`, replace its `wp-includes/database` symlink with a copy of `packages/mysql-on-sqlite/src`, and install `db.copy` as `wp-content/db.php` (fill in the two placeholders).
-3. WP-CLI phar from the wp-cli GitHub releases; `wp core install`, activate the plugin, create a "Krav Maga" category, set pretty permalinks.
-4. A must-use plugin with `add_filter( 'gam_allow_http', '__return_true' );` (the test site has no HTTPS).
-5. `wp server --port=8089`, then create a key with
-   `wp eval 'wp_set_current_user(1); $r = GAM_Keys::create("Test key"); echo $r["key"];' > key.txt`
-   and edit the KEY path at the top of `test_api.py` if needed.
+It needs git, PHP 7.4+ (with sqlite3 and zip) and access to github.com. It downloads WordPress, a SQLite driver and WP-CLI, installs the plugin from this folder, makes a blog key, starts the site and prints the `export` lines the suites read. Keep the work folder outside this repository, and never commit anything from it.
 
-The last checks revoke the key and trigger throttling, so start from a fresh site each run.
+Options: `make-site.sh WORK_DIR [PORT] [WORDPRESS_VERSION] [PLUGIN_FOLDER]`. Set `GAM_MYSQL=user:password@localhost` for MySQL or MariaDB instead of SQLite (needed for old WordPress versions such as 6.0; it drops and recreates the database `gamtest_PORT`), and `PHP=/path/to/php` for another PHP version.
+
+| Suite | Checks | Site |
+|---|---|---|
+| `test_api.py` | 52: everything a blog key can do. Always uses port 8089 | default |
+| `test_full_access.py` | 95: levels, blog keys refused on every full route, switches, log, wp-admin screen, uninstall | default |
+| `test_full_content.py` | 154: pages, Elementor data, media, terms, menus, CSS, settings, block themes, undo | default |
+| `test_full_extensions.py` | 98: plugins, themes, theme files, path tricks, rollback | default |
+| `test_upgrade.py` | 19: update from an older release by WordPress's background updater | made with the old plugin |
+| `test_core.py FOLDER` | 5: a real minor WordPress update | an older WordPress, e.g. 7.1.4 |
+| `test_elementor.py` | 11: real Elementor | Elementor installed and active |
+
+The suites are independent, so give each one its own port and run them side by side:
+
+```bash
+(eval "$(tests/make-site.sh ~/gam-test 8101 | grep ^export)" && python3 tests/test_full_access.py)
+```
+
+For `test_upgrade.py`, take the old plugin out of git first:
+
+```bash
+mkdir -p ~/gam-old && git archive v1.0.1 get-aligned-manager | tar -x -C ~/gam-old
+```
+
+```bash
+(eval "$(tests/make-site.sh ~/gam-test 8102 7.2 ~/gam-old/get-aligned-manager | grep ^export)" && python3 tests/test_upgrade.py)
+```
+
+`fixtures/gam-test-site.php` is a must-use plugin for test sites only. It allows plain http and stands in for WordPress.org, with packages that are broken on purpose.
+
+PHP 7.4's built-in web server sometimes leaves requests waiting until they time out, which makes the extensions suite fail. Put the site behind a real web server (for example lighttpd with php-cgi) to test PHP 7.4.

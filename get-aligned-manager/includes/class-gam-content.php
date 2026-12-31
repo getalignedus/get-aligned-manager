@@ -490,7 +490,7 @@ class GAM_Content {
 		return $out;
 	}
 
-	private static function is_front( $id ) {
+	public static function is_front( $id ) {
 		return 'page' === get_option( 'show_on_front' ) && in_array( (int) $id, array( (int) get_option( 'page_on_front' ), (int) get_option( 'page_for_posts' ) ), true );
 	}
 

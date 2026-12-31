@@ -163,18 +163,7 @@ class GAM_Builders {
 		$old_raw  = get_post_meta( $post->ID, '_elementor_data', true );
 		$old      = is_string( $old_raw ) ? json_decode( $old_raw, true ) : $old_raw;
 		$old_set  = get_post_meta( $post->ID, '_elementor_page_settings', true );
-		$strings  = array();
-		$known    = array( $old, $old_set );
-		array_walk_recursive( $known, function ( $v ) use ( &$strings ) {
-			if ( is_string( $v ) ) {
-				$strings[ $v ] = true;
-			}
-		} );
-		$context = array(
-			'known'      => $strings,
-			'pieces'     => GAM_HTML::pieces( array_map( 'strval', array_keys( $strings ) ) ),
-			'normalized' => 0,
-		);
+		$context  = self::context( array( $old, $old_set ) );
 
 		$meta  = array();
 		$count = 0;
@@ -248,6 +237,27 @@ class GAM_Builders {
 		$plan['change_id'] = $change;
 		$plan['link']      = get_permalink( $post->ID );
 		return $plan;
+	}
+
+	/** What clean_strings() needs to know about the text that is already there. */
+	private static function context( $known ) {
+		$strings = array();
+		array_walk_recursive( $known, function ( $v ) use ( &$strings ) {
+			if ( is_string( $v ) ) {
+				$strings[ $v ] = true;
+			}
+		} );
+		return array(
+			'known'      => $strings,
+			'pieces'     => GAM_HTML::pieces( array_map( 'strval', array_keys( $strings ) ) ),
+			'normalized' => 0,
+		);
+	}
+
+	/** Does any text in $new hold scripts or other unsafe markup that is not in $current? */
+	public static function adds_code( $new, $current ) {
+		$context = self::context( $current );
+		return is_wp_error( self::clean_strings( $new, $context, 'state' ) );
 	}
 
 	/**

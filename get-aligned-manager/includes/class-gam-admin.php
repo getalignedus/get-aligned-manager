@@ -252,7 +252,7 @@ class GAM_Admin {
 				</p>
 				<?php if ( $full ) : ?>
 					<p>
-						<label><input type="radio" name="level" value="full"> <strong><?php esc_html_e( 'Full access key', 'get-aligned-manager' ); ?></strong> <?php esc_html_e( ': manage the whole site.', 'get-aligned-manager' ); ?></label>
+						<label><input type="radio" name="level" value="full"> <strong><?php esc_html_e( 'Full access key', 'get-aligned-manager' ); ?></strong> <?php esc_html_e( '(powerful): manage the whole site.', 'get-aligned-manager' ); ?></label>
 					</p>
 					<div style="border-left:4px solid #b32d2e;background:#fff;padding:8px 14px;margin:0 0 12px 24px;max-width:680px">
 						<p><strong><?php esc_html_e( 'Warning: a full access key is almost as powerful as an administrator password.', 'get-aligned-manager' ); ?></strong>

@@ -25,6 +25,7 @@ class GAM_Settings {
 			'allow_full'       => false,     // May full access keys use the full-site routes? Off = they work like blog keys.
 			'allow_scripts'    => false,     // May full access keys add scripts, iframes, forms and other raw HTML?
 			'allow_theme_php'  => false,     // May full access keys edit PHP files in a child theme?
+			'scripts_off_gmt'  => '',        // When allow_scripts was last switched off. Set by sanitize(); see GAM_Changes::blocked().
 		);
 	}
 
@@ -63,6 +64,8 @@ class GAM_Settings {
 		foreach ( self::FULL_SWITCHES as $switch ) {
 			$out[ $switch ] = GAM_Keys::can_manage_full() ? ! empty( $input[ $switch ] ) : (bool) self::get( $switch );
 		}
+
+		$out['scripts_off_gmt'] = self::get( 'allow_scripts' ) && ! $out['allow_scripts'] ? gmdate( 'Y-m-d H:i:s' ) : (string) self::get( 'scripts_off_gmt' );
 
 		$hosts = array();
 		if ( ! empty( $input['allowed_hosts'] ) ) {
